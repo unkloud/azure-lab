@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>阶段 1 — 控制平面、身份、成本（Lab 0–3）</title>
+<style>
+  :root {
+    --bg: #0f1420;
+    --panel: #1a2233;
+    --panel-2: #202b42;
+    --line: #33415e;
+    --text: #e8edf6;
+    --muted: #9fb0cc;
+    --accent: #4da3ff;
+    --accent-2: #7ee0c3;
+    --warn: #ffb454;
+    --danger: #ff7a7a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+  }
+  .slide {
+    display: none;
+    height: 100vh;
+    padding: 4vh 5vw 9vh;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .slide.active { display: flex; }
+  .kicker {
+    color: var(--accent);
+    font-size: 0.85rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 0.4rem;
+  }
+  h1 { font-size: 2rem; line-height: 1.2; margin-bottom: 0.3rem; }
+  .subtitle { color: var(--muted); font-size: 1rem; margin-bottom: 1.4rem; }
+  h2 { font-size: 1.05rem; color: var(--accent-2); margin-bottom: 0.5rem; }
+
+  /* ---- layer diagram ---- */
+  .layers {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    margin-bottom: 1.2rem;
+  }
+  .layer {
+    flex: 1;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.7rem 0.75rem;
+    position: relative;
+    min-width: 0;
+  }
+  .layer + .layer { margin-left: 1.4rem; }
+  .layer + .layer::before {
+    content: "▶";
+    position: absolute;
+    left: -1.15rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--accent);
+    font-size: 0.8rem;
+  }
+  .layer .name { font-weight: 700; font-size: 0.95rem; margin-bottom: 0.35rem; color: var(--accent); }
+  .layer .ctrl { font-size: 0.8rem; line-height: 1.45; }
+  .layer .aws {
+    margin-top: 0.45rem;
+    font-size: 0.72rem;
+    color: var(--muted);
+    border-top: 1px dashed var(--line);
+    padding-top: 0.35rem;
+  }
+  .layer.data { border-color: var(--accent-2); }
+  .layer.data .name { color: var(--accent-2); }
+
+  /* ---- generic layout helpers ---- */
+  .cols { display: flex; gap: 1.2rem; flex: 1; min-height: 0; }
+  .col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.9rem; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.85rem 1rem;
+  }
+  .card.insight { border-left: 4px solid var(--accent); }
+  .card.warnbox { border-left: 4px solid var(--warn); }
+  .card.dangerbox { border-left: 4px solid var(--danger); }
+  ul { padding-left: 1.15rem; }
+  li { margin-bottom: 0.35rem; line-height: 1.5; font-size: 0.9rem; }
+  li::marker { color: var(--accent); }
+  .small { font-size: 0.8rem; color: var(--muted); line-height: 1.5; }
+  strong { color: #fff; }
+  .hl { color: var(--warn); font-weight: 600; }
+  .ok { color: var(--accent-2); font-weight: 600; }
+  .no { color: var(--danger); font-weight: 600; }
+  code {
+    font-family: "Cascadia Code", Consolas, monospace;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0.05em 0.35em;
+    font-size: 0.85em;
+    color: #cfe3ff;
+  }
+
+  /* ---- table ---- */
+  table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+  th, td {
+    border: 1px solid var(--line);
+    padding: 0.4rem 0.55rem;
+    text-align: left;
+    line-height: 1.4;
+    vertical-align: top;
+  }
+  th { background: var(--panel-2); color: var(--accent); font-weight: 600; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+
+  /* ---- ordered triage list ---- */
+  ol.steps { padding-left: 1.3rem; }
+  ol.steps li { margin-bottom: 0.45rem; }
+  ol.steps li::marker { color: var(--warn); font-weight: 700; }
+
+  /* ---- nav ---- */
+  .nav {
+    position: fixed;
+    bottom: 1.2rem;
+    right: 1.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    z-index: 10;
+  }
+  .nav button {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.35rem 0.8rem;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  .nav button:hover { border-color: var(--accent); }
+  .dots { display: flex; gap: 0.4rem; }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--line); cursor: pointer;
+    transition: background 0.2s;
+  }
+  .dot.on { background: var(--accent); }
+  .counter { color: var(--muted); font-size: 0.8rem; min-width: 3em; text-align: center; }
+  .footer {
+    position: fixed;
+    bottom: 1.35rem;
+    left: 5vw;
+    color: var(--muted);
+    font-size: 0.72rem;
+  }
+
+  /* ---- print: one slide per page ---- */
+  @media print {
+    body { overflow: visible; background: #fff; color: #111; }
+    .slide {
+      display: flex !important;
+      height: auto;
+      min-height: 96vh;
+      page-break-after: always;
+      padding: 2rem;
+    }
+    .nav, .footer { display: none; }
+    :root {
+      --bg: #fff; --panel: #f5f7fb; --panel-2: #eaeef6;
+      --line: #c8d0e0; --text: #111; --muted: #555;
+    }
+    strong { color: #000; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ================= Slide 1 ================= -->
+<section class="slide active">
+  <div class="kicker">阶段 1 · 控制平面（Lab 0）</div>
+  <h1>两个控制平面：谁管什么</h1>
+  <div class="subtitle">Fabric 的权限/计费边界分属两个独立的平面 —— 这是面试第一区分点</div>
+
+  <div class="layers">
+    <div class="layer">
+      <div class="name">Entra 租户</div>
+      <div class="ctrl"><strong>管：</strong>身份（你是谁）、租户设置</div>
+      <div class="aws">AWS 类比：IAM 身份边界（≠ 计费边界）</div>
+    </div>
+    <div class="layer">
+      <div class="name">Azure 订阅</div>
+      <div class="ctrl"><strong>管：</strong>计费、资源组、Azure RBAC</div>
+      <div class="aws">AWS 类比：account = 计费边界</div>
+    </div>
+    <div class="layer">
+      <div class="name">Fabric capacity</div>
+      <div class="ctrl"><strong>管：</strong>计算 CU、throttling、Fabric 计费单位</div>
+      <div class="aws">共享弹性计算池，不是每作业一个集群</div>
+    </div>
+    <div class="layer">
+      <div class="name">Workspace</div>
+      <div class="ctrl"><strong>管：</strong>成员、Fabric 角色、capacity 绑定</div>
+      <div class="aws">项目边界（≈ bucket prefix + 权限边界）</div>
+    </div>
+    <div class="layer">
+      <div class="name">Item</div>
+      <div class="ctrl"><strong>管：</strong>item 级权限（lakehouse / notebook / pipeline…）</div>
+      <div class="aws">单资源级 grant</div>
+    </div>
+    <div class="layer data">
+      <div class="name">OneLake</div>
+      <div class="ctrl"><strong>管：</strong>数据本身、shortcut、租户级逻辑湖</div>
+      <div class="aws">AWS 类比：S3 data lake（租户级、单一）</div>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="col">
+      <div class="card insight">
+        <h2>核心洞察 1：Azure RBAC ≠ Fabric 访问权</h2>
+        <ul>
+          <li>Azure 平面（ARM RBAC、订阅计费）与 Fabric 平面（workspace 角色、item 权限）<span class="hl">相互独立</span>。</li>
+          <li>有 subscription 的 Contributor 角色，<span class="no">不会</span>自动获得任何 Fabric workspace 访问。</li>
+          <li>一个 Entra 身份在同一租户内也可能对应<span class="hl">不同的 token subject</span>（Phase 0 教训：能登录 ≠ 能看到资源）。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card warnbox">
+        <h2>Lab 0 排障演练：能登录，但建不了 Lakehouse</h2>
+        <p class="small" style="margin-bottom:0.5rem;">按顺序查，不要直接给宽泛管理员权限：</p>
+        <ol class="steps">
+          <li><strong>Capacity assignment</strong> —— workspace 绑定的 capacity 是否有效（trial 到期？未绑定？）</li>
+          <li><strong>Workspace 类型 / Fabric 角色</strong> —— 用户在该 workspace 里有没有创建 item 的角色</li>
+          <li><strong>租户设置</strong> —— tenant 级开关是否禁用了该 item 类型</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Slide 2 ================= -->
+<section class="slide">
+  <div class="kicker">阶段 1 · 身份与最小权限（Lab 1）</div>
+  <h1>四层权限与身份排障</h1>
+  <div class="subtitle">交付物：身份矩阵（actor / scope / 角色 / 用途 / 撤销路径）</div>
+
+  <div class="cols">
+    <div class="col" style="flex:1.15;">
+      <div class="card">
+        <h2>四层权限各管什么</h2>
+        <table>
+          <tr><th>层</th><th>管什么</th><th>例子</th></tr>
+          <tr><td>Azure RBAC</td><td>Azure 资源（ARM）操作</td><td>订阅级 Contributor、资源组写入</td></tr>
+          <tr><td>Fabric workspace 角色</td><td>workspace 内成员能做什么</td><td>Admin / Contributor / Viewer</td></tr>
+          <tr><td>Item 权限</td><td>单个 item 的细粒度授权</td><td>某 lakehouse 只给某组 Read</td></tr>
+          <tr><td>租户设置</td><td>全租户开关与隔离</td><td>禁用 guest、限制 item 类型</td></tr>
+        </table>
+        <p class="small" style="margin-top:0.5rem;">原则：<span class="ok">从开发者身份开始</span>；只在 CI 实验时创建 SP；权限限定在目标 workspace；开发组用 Contributor，Admin 只留给 owner。</p>
+      </div>
+      <div class="card insight">
+        <h2>CI 身份：为什么首选 OIDC</h2>
+        <ul>
+          <li><strong>SP + client secret：</strong>密钥放受管密钥库、定期轮换、<span class="no">绝不提交仓库</span>。</li>
+          <li><strong>Workload identity federation（OIDC）：</strong>短命 token、无长期密钥、每次 run 独立凭据 —— 泄露面最小，所以 CI 首选。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card dangerbox">
+        <h2>排障演练：Pipeline 调 Fabric REST API 收到 403</h2>
+        <p class="small" style="margin-bottom:0.5rem;">按此顺序查，<span class="hl">最后才考虑改权限</span>：</p>
+        <ol class="steps">
+          <li><strong>租户 SP 设置</strong> —— 是否允许 service principal 登录、相关 tenant 开关</li>
+          <li><strong>身份类型是否被 API 支持</strong> —— 不是所有身份都能调所有 API</li>
+          <li><strong>Workspace 角色</strong> —— 该身份在目标 workspace 里够不够</li>
+          <li><strong>请求的 scope</strong> —— token audience / scope 是否正确</li>
+        </ol>
+        <p class="small" style="margin-top:0.5rem;">先确认 <strong>token subject 是谁</strong>（<code>notes/diag-whoami.sh</code>），再谈权限调优 —— Fabric "Unauthorized" 多半是身份/租户问题。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Slide 3 ================= -->
+<section class="slide">
+  <div class="kicker">阶段 1 · 成本与容量护栏（Lab 2–3）</div>
+  <h1>Capacity 生命周期与成本护栏</h1>
+  <div class="subtitle">paid-capacity lab：只看 plan，不 apply；护栏变量 enable_paid_capacity 默认 false</div>
+
+  <div class="cols">
+    <div class="col">
+      <div class="card warnbox">
+        <h2>Budget alert ≠ 花费上限</h2>
+        <ul>
+          <li>Azure budget 只<span class="hl">通知</span>，<span class="no">不会自动停止</span>资源使用。</li>
+          <li>真正的"硬上限"替代方案：<strong>quota</strong>、<strong>Azure Policy</strong>、<strong>暂停 capacity</strong>。</li>
+          <li>配置时记录：阈值、通知接收人、以及"它不是停止开关"这一事实。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Capacity 模型与生命周期</h2>
+        <ul>
+          <li><strong>CU</strong> = 共享弹性计算池；trial（FTL，60 天到期）与付费 F-SKU 生命周期完全不同。</li>
+          <li>Runbook 四操作：<span class="ok">暂停 / 恢复 / 删除 / 停止</span>。</li>
+          <li>暂停或删除前：确认所有 workspace 都有<span class="hl">有效的目标 capacity</span>。</li>
+          <li>trial capacity <span class="no">不能</span>用 Microsoft Fabric Terraform provider 创建 —— 但别因此推断所有 item 都要手动建。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>Terraform 边界与 plan 审查</h2>
+        <ul>
+          <li>Provider 能管：workspace、设置、role assignment、Git 接线、受支持的连接。</li>
+          <li>只能 portal/管理员端：trial capacity 的创建与到期行为。</li>
+          <li>付费 capacity 实验：<span class="hl">plan-only</span>，固定 SKU 与区域，显式 opt-in 变量。</li>
+        </ul>
+      </div>
+      <div class="card dangerbox">
+        <h2>排障演练：Terraform 提议替换 capacity</h2>
+        <p class="small">区域或 SKU 变更会触发 <strong>replace</strong>（先 destroy 再 create）—— 有状态、有成本、有工作负载中断。在 apply 前停下，评估<strong>迁移是否比替换更安全</strong>。</p>
+      </div>
+      <div class="card insight">
+        <h2>成本激增排查路径（预告 Lab 8）</h2>
+        <p class="small">Azure Cost Management（按资源）→ Fabric Capacity Metrics（按 workload / CU 压力）→ Fabric item 活动。三个视图相关但不同。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="footer">来源：PLAN.md 阶段 1 · LABS.md Lab 0–3 · notes/phase0-notes.md</div>
+
+<div class="nav">
+  <button id="prev" title="上一页（←）">‹</button>
+  <div class="dots" id="dots"></div>
+  <span class="counter" id="counter"></span>
+  <button id="next" title="下一页（→）">›</button>
+</div>
+
+<script>
+  const slides = [...document.querySelectorAll('.slide')];
+  const dotsEl = document.getElementById('dots');
+  const counter = document.getElementById('counter');
+  let cur = 0;
+
+  slides.forEach((_, i) => {
+    const d = document.createElement('span');
+    d.className = 'dot' + (i === 0 ? ' on' : '');
+    d.onclick = () => go(i);
+    dotsEl.appendChild(d);
+  });
+
+  function go(i) {
+    cur = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((s, j) => s.classList.toggle('active', j === cur));
+    [...dotsEl.children].forEach((d, j) => d.classList.toggle('on', j === cur));
+    counter.textContent = (cur + 1) + ' / ' + slides.length;
+    location.hash = 's' + (cur + 1);
+  }
+
+  document.getElementById('prev').onclick = () => go(cur - 1);
+  document.getElementById('next').onclick = () => go(cur + 1);
+
+  addEventListener('keydown', e => {
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); go(cur + 1); }
+    else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); go(cur - 1); }
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(slides.length - 1);
+  });
+
+  const m = location.hash.match(/^#s(\d+)$/);
+  go(m ? +m[1] - 1 : 0);
+</script>
+</body>
+</html>

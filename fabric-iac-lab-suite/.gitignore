@@ -1,0 +1,11 @@
+# Terraform — local state and environment-specific values are never committed
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.backup
+terraform/terraform.tfvars
+# NOTE: terraform/.terraform.lock.hcl stays committed (dependency pinning)
+
+# Python / notebook junk
+__pycache__/
+*.pyc
+.ipynb_checkpoints/

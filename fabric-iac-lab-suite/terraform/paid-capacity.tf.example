@@ -1,0 +1,49 @@
+# 可选的付费 capacity 实验。只有在审查过当前价格、并慎重选定 subscription、
+# SKU 和区域之后，才把它复制为激活的 .tf 文件。
+# Fabric trial capacity 不受此 Terraform 资源支持。
+
+variable "enable_paid_capacity" {
+  description = "显式 opt-in：创建计费的 Fabric F-SKU capacity。"
+  type        = bool
+  default     = false
+}
+
+variable "capacity_name" {
+  type    = string
+  default = "fabric-lab-capacity"
+}
+
+variable "resource_group_name" {
+  type = string
+}
+
+variable "location" {
+  type = string
+}
+
+variable "capacity_admin_upn" {
+  description = "Entra 用户 UPN 或 service principal 的 object ID。"
+  type        = string
+}
+
+variable "capacity_sku" {
+  description = "Fabric F SKU。激活期间会计费；启用前确认价格。"
+  type        = string
+  default     = "F2"
+}
+
+resource "azurerm_fabric_capacity" "lab" {
+  count = var.enable_paid_capacity ? 1 : 0
+
+  name                = var.capacity_name
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  administration_members = [
+    var.capacity_admin_upn
+  ]
+
+  sku {
+    name = var.capacity_sku
+    tier = "Fabric"
+  }
+}

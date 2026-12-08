@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>阶段 2 — Medallion Ingestion 面试五问（Lab 4–5）</title>
+<style>
+  :root {
+    --bg: #0f1420;
+    --panel: #1a2233;
+    --panel-2: #202b42;
+    --line: #33415e;
+    --text: #e8edf6;
+    --muted: #9fb0cc;
+    --accent: #4da3ff;
+    --accent-2: #7ee0c3;
+    --warn: #ffb454;
+    --danger: #ff7a7a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+  }
+  .slide {
+    display: none;
+    height: 100vh;
+    padding: 4vh 5vw 9vh;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .slide.active { display: flex; }
+  .kicker {
+    color: var(--accent);
+    font-size: 0.85rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 0.4rem;
+  }
+  h1 { font-size: 2rem; line-height: 1.2; margin-bottom: 0.3rem; }
+  .subtitle { color: var(--muted); font-size: 1rem; margin-bottom: 1.4rem; }
+  h2 { font-size: 1.05rem; color: var(--accent-2); margin-bottom: 0.5rem; }
+  .qtag {
+    display: inline-block;
+    background: var(--accent);
+    color: #08101f;
+    border-radius: 6px;
+    padding: 0.05em 0.55em;
+    font-weight: 700;
+    margin-right: 0.5rem;
+    font-size: 0.9em;
+  }
+
+  /* ---- layer diagram ---- */
+  .layers {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    margin-bottom: 1.2rem;
+  }
+  .layer {
+    flex: 1;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.7rem 0.75rem;
+    position: relative;
+    min-width: 0;
+  }
+  .layer + .layer { margin-left: 1.4rem; }
+  .layer + .layer::before {
+    content: "▶";
+    position: absolute;
+    left: -1.15rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--accent);
+    font-size: 0.8rem;
+  }
+  .layer .name { font-weight: 700; font-size: 0.95rem; margin-bottom: 0.35rem; color: var(--accent); }
+  .layer .ctrl { font-size: 0.8rem; line-height: 1.45; }
+  .layer .aws {
+    margin-top: 0.45rem;
+    font-size: 0.72rem;
+    color: var(--muted);
+    border-top: 1px dashed var(--line);
+    padding-top: 0.35rem;
+  }
+  .layer.data { border-color: var(--accent-2); }
+  .layer.data .name { color: var(--accent-2); }
+
+  /* ---- generic layout helpers ---- */
+  .cols { display: flex; gap: 1.2rem; flex: 1; min-height: 0; }
+  .col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.9rem; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.85rem 1rem;
+  }
+  .card.insight { border-left: 4px solid var(--accent); }
+  .card.warnbox { border-left: 4px solid var(--warn); }
+  .card.dangerbox { border-left: 4px solid var(--danger); }
+  ul { padding-left: 1.15rem; }
+  li { margin-bottom: 0.35rem; line-height: 1.5; font-size: 0.9rem; }
+  li::marker { color: var(--accent); }
+  .small { font-size: 0.8rem; color: var(--muted); line-height: 1.5; }
+  strong { color: #fff; }
+  .hl { color: var(--warn); font-weight: 600; }
+  .ok { color: var(--accent-2); font-weight: 600; }
+  .no { color: var(--danger); font-weight: 600; }
+  code {
+    font-family: "Cascadia Code", Consolas, monospace;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0.05em 0.35em;
+    font-size: 0.85em;
+    color: #cfe3ff;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* ---- table ---- */
+  table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+  th, td {
+    border: 1px solid var(--line);
+    padding: 0.4rem 0.55rem;
+    text-align: left;
+    line-height: 1.4;
+    vertical-align: top;
+  }
+  th { background: var(--panel-2); color: var(--accent); font-weight: 600; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+
+  /* ---- ordered triage list ---- */
+  ol.steps { padding-left: 1.3rem; }
+  ol.steps li { margin-bottom: 0.45rem; }
+  ol.steps li::marker { color: var(--warn); font-weight: 700; }
+
+  /* ---- per-slide source box ---- */
+  .srcbox {
+    margin-top: auto;
+    background: var(--panel);
+    border: 1px dashed var(--line);
+    border-radius: 10px;
+    padding: 0.55rem 0.9rem;
+    font-size: 0.74rem;
+    color: var(--muted);
+    line-height: 1.7;
+  }
+  .srcbox .srclabel { color: var(--accent-2); font-weight: 700; margin-right: 0.4rem; }
+
+  /* ---- nav ---- */
+  .nav {
+    position: fixed;
+    bottom: 1.2rem;
+    right: 1.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    z-index: 10;
+  }
+  .nav button {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.35rem 0.8rem;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  .nav button:hover { border-color: var(--accent); }
+  .dots { display: flex; gap: 0.4rem; }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--line); cursor: pointer;
+    transition: background 0.2s;
+  }
+  .dot.on { background: var(--accent); }
+  .counter { color: var(--muted); font-size: 0.8rem; min-width: 3em; text-align: center; }
+  .footer {
+    position: fixed;
+    bottom: 1.35rem;
+    left: 5vw;
+    color: var(--muted);
+    font-size: 0.72rem;
+  }
+
+  /* ---- print: one slide per page ---- */
+  @media print {
+    body { overflow: visible; background: #fff; color: #111; }
+    .slide {
+      display: flex !important;
+      height: auto;
+      min-height: 96vh;
+      page-break-after: always;
+      padding: 2rem;
+    }
+    .nav, .footer { display: none; }
+    :root {
+      --bg: #fff; --panel: #f5f7fb; --panel-2: #eaeef6;
+      --line: #c8d0e0; --text: #111; --muted: #555;
+    }
+    strong { color: #000; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ================= Slide 1 · 封面 ================= -->
+<section class="slide active">
+  <div class="kicker">阶段 2 · 数据平台核心（Lab 4–5）</div>
+  <h1>Medallion Ingestion 面试五问</h1>
+  <div class="subtitle">从 OneLake 到 semantic model 刷新 —— 每题附权威来源（Microsoft Learn，已逐条验证）</div>
+
+  <div class="layers">
+    <div class="layer">
+      <div class="name">Bronze（raw）</div>
+      <div class="ctrl"><strong>原样落地</strong>：不做修改，保留 source of truth；源在 OneLake/ADLS/S3 时用 shortcut，不复制</div>
+      <div class="aws">AWS 类比：S3 raw/ 前缀</div>
+    </div>
+    <div class="layer">
+      <div class="name">Silver（enriched）</div>
+      <div class="ctrl"><strong>修错、标准化、去重</strong>；Delta 表；merge/upsert、schema 校验、quarantine</div>
+      <div class="aws">AWS 类比：Glue ETL 清洗后的 curated 区</div>
+    </div>
+    <div class="layer data">
+      <div class="name">Gold（curated）</div>
+      <div class="ctrl"><strong>面向报表/仪表盘组织</strong>；Delta 表 + 大文件/大 row group；semantic model 消费</div>
+      <div class="aws">AWS 类比：Athena/BI 直读的聚合层</div>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="col">
+      <div class="card insight">
+        <h2>五个问题（PLAN.md 阶段 2）</h2>
+        <ol class="steps">
+          <li>OneLake 和 ADLS Gen2 是什么关系？为什么没有"每项目一个 bucket"的等价心智模型？</li>
+          <li>Lakehouse SQL endpoint 与 Fabric Warehouse 的区别？</li>
+          <li>Bronze/Silver/Gold 各用什么 workload —— copy / Dataflow Gen2 / notebook？取舍是什么？</li>
+          <li>怎么让 pipeline 幂等？（追问：late-arriving data 怎么办？）</li>
+          <li>Semantic model 增量刷新 vs 全量刷新 —— 何时用哪个、为什么？</li>
+        </ol>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card warnbox">
+        <h2>能跑通全过程的数据集：lab5-data/</h2>
+        <p class="small" style="margin-bottom:0.4rem;">CSV 落地 → Bronze → Silver/Gold Delta 全链路练习用，<strong>开箱即用</strong>：</p>
+        <ul>
+          <li><code>generate_orders.py</code> 重新生成；<code>sample/</code> 9 个 CSV、2700 行。</li>
+          <li><code>orders_2024-03-01.csv … 03-05</code>：5 天干净数据（基础增量加载）。</li>
+          <li><code>orders_2024-03-01_copy.csv</code>：字节级相同 → <span class="hl">重复投递演练</span>。</li>
+          <li><code>orders_2024-03-06.csv</code>：缺主键/坏日期/负数量 → <span class="hl">校验与隔离演练</span>。</li>
+          <li><code>orders_2024-03-07/08.csv</code>：多一个可空列 → <span class="hl">schema 演进演练</span>。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="srcbox"><span class="srclabel">来源</span>分层定义：<a href="https://learn.microsoft.com/en-us/fabric/onelake/onelake-medallion-lakehouse-architecture">Implement Medallion Lakehouse Architecture in Fabric</a> · 数据集说明：<code>lab5-data/README.md</code> · 练习要求：<code>LABS.md</code> Lab 5</div>
+</section>
+
+<!-- ================= Slide 2 · Q1 OneLake vs ADLS Gen2 ================= -->
+<section class="slide">
+  <div class="kicker">阶段 2 · Q1（Lab 4）</div>
+  <h1><span class="qtag">Q1</span>OneLake 和 ADLS Gen2 是什么关系？</h1>
+  <div class="subtitle">一句话：OneLake 是租户级<strong>单一逻辑湖</strong>；ADLS Gen2 是访问它的 <strong>API/协议兼容层</strong> —— 不是两个存储，是"一个湖 + 一种访问方式"</div>
+
+  <div class="cols">
+    <div class="col" style="flex:1.15;">
+      <div class="card insight">
+        <h2>文档原话级要点（OneLake overview）</h2>
+        <ul>
+          <li>每个 Fabric 租户<strong>自动包含且只有一个 OneLake</strong>：不能删除、不能创建多个、<span class="ok">没有需要预置或管理的基础设施</span>。</li>
+          <li>组织方式不是建更多存储，而是 <strong>domains / sub-domains / workspaces</strong> + 各自管理员 —— 保留数据所有权，同时实现<span class="hl">联邦治理</span>。</li>
+          <li>访问方式：Fabric portal、Windows、Azure 工具、或任何支持 <strong>ADLS Gen2 API/SDK</strong> 的应用 —— 每个 workspace 表现为一个 container，item 表现为 folder。</li>
+          <li><strong>Shortcut</strong>：指向其他位置（ADLS、Blob、Amazon S3、Iceberg、on-prem）的<span class="ok">引用</span>，不复制数据；源数据更新立即可见。</li>
+          <li>原生支持 <strong>Delta Lake 与 Iceberg</strong>（metadata virtualization，互相可读，无需转换）。</li>
+        </ul>
+      </div>
+      <div class="card warnbox">
+        <h2>为什么没有"每项目一个 S3 bucket"的等价心智模型？</h2>
+        <ul>
+          <li>AWS 心智：bucket/account 是<span class="no">预置的、有生命周期的物理边界</span>，项目隔离 = 存储隔离。</li>
+          <li>Fabric 心智：存储只有一份（OneCopy），隔离靠 <strong>workspace + 权限 + catalog 发现</strong>，是<span class="hl">逻辑边界</span>。</li>
+          <li>跨团队共享数据用 <strong>shortcut</strong>（引用），不是复制一份到新 bucket —— 没有"复制即集成"的动机。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>面试回答模板</h2>
+        <p class="small" style="line-height:1.7;">"OneLake 是每个租户唯一的统一数据湖，底层就是为 ADLS Gen2 兼容而设计的 —— workspace 映射成 container、item 映射成 folder，所以现有 ADLS Gen2 应用可以直接连。项目之间不再各建一个 bucket，而是共享这一个湖，用 workspace 和权限做隔离，用 shortcut 做跨域引用，数据只落一次（OneCopy）。"</p>
+      </div>
+      <div class="card dangerbox">
+        <h2>可能的追问</h2>
+        <ul class="small" style="line-height:1.6;">
+          <li><strong>Q：shortcut 有权限穿透问题吗？</strong> —— shortcut 不绕过源数据的权限；访问仍受源端与 OneLake 安全模型约束。</li>
+          <li><strong>Q：外部 S3 数据要进 Fabric 怎么办？</strong> —— 两条路：shortcut（原地引用）或 mirroring/copy（物化进来）；medallion 文档建议 Bronze 层源在 OneLake/ADLS/S3 时<span class="hl">优先 shortcut 而非复制</span>。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="srcbox"><span class="srclabel">来源</span><a href="https://learn.microsoft.com/en-us/fabric/onelake/onelake-overview">OneLake, the unified data lake</a> · <a href="https://learn.microsoft.com/en-us/fabric/onelake/onelake-shortcuts">Unify Data Sources With OneLake Shortcuts</a> · <a href="https://learn.microsoft.com/en-us/fabric/onelake/onelake-medallion-lakehouse-architecture">Medallion Lakehouse Architecture</a>（Bronze 层 shortcut 建议）</div>
+</section>
+
+<!-- ================= Slide 3 · Q2 SQL endpoint vs Warehouse ================= -->
+<section class="slide">
+  <div class="kicker">阶段 2 · Q2（Lab 4）</div>
+  <h1><span class="qtag">Q2</span>Lakehouse SQL endpoint vs Fabric Warehouse</h1>
+  <div class="subtitle">一句话：endpoint 是 Delta 之上<span class="hl">自动开通的只读 T-SQL 查询面</span>；Warehouse 是<span class="hl">单独编写的 T-SQL 数仓</span>（有写路径和事务）—— 两者都坐在 Delta/Parquet 上</div>
+
+  <table style="margin-bottom:1rem;">
+    <tr>
+      <th style="width:16%;">维度</th>
+      <th>Lakehouse SQL analytics endpoint</th>
+      <th>Fabric Data Warehouse</th>
+    </tr>
+    <tr>
+      <td>定位</td>
+      <td>lakehouse 中 Delta 表之上的<strong>只读 T-SQL 查询面</strong>；创建 lakehouse 时<span class="ok">自动开通</span>，无需配置</td>
+      <td>数据湖基础上的<strong>企业级关系数仓</strong>；需要自己创建、用 T-SQL 开发</td>
+    </tr>
+    <tr>
+      <td>写路径</td>
+      <td><span class="no">只读</span>：不能 INSERT/UPDATE/DELETE；写 Delta 要走 Spark/notebook</td>
+      <td><span class="ok">完整写路径</span>：T-SQL DML、<code>COPY INTO</code>、Spark 批量直写 Delta</td>
+    </tr>
+    <tr>
+      <td>事务/对象</td>
+      <td>可建 view、function、stored procedure（持久于 endpoint）；无多表 ACID 事务语义</td>
+      <td><strong>多表 ACID 事务</strong>、materialized views、function、stored procedure</td>
+    </tr>
+    <tr>
+      <td>引擎</td>
+      <td colspan="2" style="white-space:normal;">底层跑在<strong>与 Fabric Data Warehouse 相同的引擎</strong>上 —— 高性能、低延迟、免管理基础设施；Power BI semantic model 可经 TDS 连接两者</td>
+    </tr>
+    <tr>
+      <td>存储</td>
+      <td colspan="2" style="white-space:normal;">都是 <strong>Delta 表（Parquet + 事务日志）</strong>；endpoint 还能经 shortcut 查询外部 ADLS/S3 的 Delta 表、跨 workspace join</td>
+    </tr>
+    <tr>
+      <td>典型场景</td>
+      <td style="white-space:normal;">lakehouse 数据的 SQL 读取、即席分析、报表底座（≈ <strong>Athena</strong>）</td>
+      <td style="white-space:normal;">star/snowflake schema、curated corporate marts、治理好的 BI 语义层（≈ <strong>Redshift</strong>）</td>
+    </tr>
+  </table>
+
+  <div class="cols">
+    <div class="col">
+      <div class="card insight">
+        <h2>Lab 4 连接点</h2>
+        <p class="small" style="line-height:1.6;">交付物是"一条 Spark 读取 + 一条 SQL 查询返回<strong>相同行数</strong>"。排障演练"表在 Lakehouse Explorer 可见但 SQL 查不到"：检查 Delta 格式/表注册、endpoint 是否开通与元数据同步、查询目标 workspace/item 是否选对。注意：Spark 创建的<strong>外部 Delta 表</strong>对 endpoint 不可见，要用 shortcut 暴露。</p>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card warnbox">
+        <h2>面试回答模板</h2>
+        <p class="small" style="line-height:1.7;">"两者共享同一个 SQL 引擎和 Delta 存储格式，区别在<strong>写路径与所有权</strong>：endpoint 是 lakehouse 自带的只读查询面，写入必须回 Spark；Warehouse 是我用 T-SQL 完整拥有的数仓，有 ACID 事务和 COPY INTO。medallion 里常见模式是 Bronze/Silver 放 lakehouse、Gold 放 Warehouse 或 Gold Delta + endpoint 供 BI 读取。"</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="srcbox"><span class="srclabel">来源</span><a href="https://learn.microsoft.com/en-us/fabric/data-engineering/lakehouse-sql-analytics-endpoint">What is the SQL analytics endpoint for a lakehouse?</a> · <a href="https://learn.microsoft.com/en-us/fabric/data-warehouse/data-warehousing">What Is Fabric Data Warehouse?</a> · <a href="https://learn.microsoft.com/en-us/fabric/fundamentals/decision-guide-data-store">Fabric decision guide — choose a data store</a> · <a href="https://learn.microsoft.com/en-us/fabric/data-engineering/lakehouse-overview">What is a lakehouse?</a></div>
+</section>
+
+<!-- ================= Slide 4 · Q3 Medallion workload 选择 ================= -->
+<section class="slide">
+  <div class="kicker">阶段 2 · Q3（Lab 5）</div>
+  <h1><span class="qtag">Q3</span>Bronze / Silver / Gold 各用什么 workload？</h1>
+  <div class="subtitle">一句话：没有"标准答案 workload"，只有<strong>按层的特点匹配</strong> —— 落地用 copy、清洗用 Spark/Dataflow、编排用 pipeline，文档还提供 materialized lake views 这条声明式路线</div>
+
+  <table style="margin-bottom:0.9rem;">
+    <tr>
+      <th style="width:17%;">Workload</th>
+      <th style="width:27%;">形态与强项</th>
+      <th style="width:28%;">适合放在哪层 / 什么场景</th>
+      <th>局限</th>
+    </tr>
+    <tr>
+      <td>Pipeline copy job / copy activity</td>
+      <td>高吞吐批量移动；内置 <strong>watermark / CDC / 文件时间戳</strong>增量；失败自动从上次成功状态续传</td>
+      <td><strong>Bronze 落地</strong>：CSV/数据库 → Delta 或文件；源已在 OneLake/ADLS/S3 时直接 shortcut</td>
+      <td>不做复杂转换；行级校验/隔离逻辑弱</td>
+    </tr>
+    <tr>
+      <td>Dataflow Gen2</td>
+      <td>低代码 Power Query 转换；refresh 模型；支持<strong>增量刷新</strong>（目标需支持）</td>
+      <td><strong>Silver 轻中度清洗</strong>：标准化、去重、join；业务分析师可维护</td>
+      <td>复杂逻辑/大状态不如 Spark 可控</td>
+    </tr>
+    <tr>
+      <td>Notebook（Spark）</td>
+      <td>代码优先、完全控制：<strong>merge/upsert、schema 演进、quarantine</strong>、自定义校验</td>
+      <td><strong>Silver→Gold 核心转换</strong>；失败演练（重复文件、坏日期）的落点</td>
+      <td>开发/运维成本最高；要自己管幂等</td>
+    </tr>
+    <tr>
+      <td>Materialized lake views</td>
+      <td><strong>声明式</strong>定义 bronze→silver→gold 转换，系统自动管理刷新编排</td>
+      <td>不想建复杂 pipeline 时的替代路线（文档明确推荐用于 medallion）</td>
+      <td>较新；灵活度低于 notebook</td>
+    </tr>
+  </table>
+
+  <div class="cols">
+    <div class="col">
+      <div class="card insight">
+        <h2>推荐组合（Lab 5 回答模板）</h2>
+        <p class="small" style="line-height:1.7;">"CSV 用 <strong>copy job</strong> 落 Bronze（保留原格式，可加 watermark 列做增量）；<strong>Spark notebook</strong> 做 Silver 清洗 —— 按 <code>order_id</code> merge、校验、坏行进 quarantine；再聚合成 Gold Delta 表；最后经 <strong>SQL endpoint / semantic model</strong> 供 BI 消费。整条链路由 <strong>pipeline</strong> 编排并记录 run ID 与行数。"</p>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card warnbox">
+        <h2>加分细节（文档原文）</h2>
+        <ul class="small" style="line-height:1.55;">
+          <li>Fabric 全引擎默认写 <strong>Delta Lake</strong>，V-Order 写时优化加速读取。</li>
+          <li>文件大小按层调整：Bronze 可小文件；Silver 适中；Gold <span class="hl">大文件 + 大 row group</span>。</li>
+          <li>Silver/Gold 用 <strong>Liquid Clustering</strong> 替代传统分区优化查询。</li>
+          <li>Bronze 保留原始格式作为 source of truth，满足 ACID 原则下的可重放。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="srcbox"><span class="srclabel">来源</span><a href="https://learn.microsoft.com/en-us/fabric/onelake/onelake-medallion-lakehouse-architecture">Implement Medallion Lakehouse Architecture in Fabric</a> · <a href="https://learn.microsoft.com/en-us/fabric/data-factory/decision-guide-data-movement">Comparing Copy Job, Mirroring, Copy Activity, and Eventstreams</a> · <a href="https://learn.microsoft.com/en-us/fabric/data-engineering/how-to-use-notebook">How to use notebooks</a> · <a href="https://learn.microsoft.com/en-us/fabric/data-factory/create-first-dataflow-gen2">Create your first Microsoft Fabric dataflow</a></div>
+</section>
+
+<!-- ================= Slide 5 · Q4 幂等 pipeline ================= -->
+<section class="slide">
+  <div class="kicker">阶段 2 · Q4（Lab 5）</div>
+  <h1><span class="qtag">Q4</span>怎么让 pipeline 幂等？</h1>
+  <div class="subtitle">一句话：<strong>重跑同一输入不产生重复行、不丢数据</strong> —— 靠 merge/upsert、分区覆盖、watermark 三件套；copy job 内置状态跟踪，失败自动续传</div>
+
+  <div class="cols">
+    <div class="col" style="flex:1.1;">
+      <div class="card insight">
+        <h2>幂等三支柱</h2>
+        <ol class="steps">
+          <li><strong>按 key merge/upsert</strong> —— Delta <code>MERGE</code>（match 则 update、not matched 则 insert），主键如 <code>order_id</code>。重复投递天然收敛。</li>
+          <li><strong>按分区覆盖</strong> —— overwrite 指定日期分区而非全表；重跑某分区结果不变。</li>
+          <li><strong>watermark 检查</strong> —— 只处理大于上次高位的 <code>order_ts</code>；配合"上次成功运行状态"实现断点续传。</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h2>Copy job 内置的增量/幂等机制（文档原文）</h2>
+        <ul>
+          <li>首次运行全量，之后<strong>只移动新/变数据</strong>；自动跟踪并管理<strong>上次成功运行</strong>的状态。</li>
+          <li>三种变更检测：<span class="ok">watermark 列</span>（只拷大于已拷最大值的行）、<span class="ok">CDC</span>（捕获 insert/update/delete，无需选列）、<span class="ok">文件</span>（只拷新建/修改的文件）。</li>
+          <li><strong>失败不丢数据</strong>：copy job 总是从上次成功运行的末尾恢复；失败不改变其管理的状态。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card dangerbox">
+        <h2>追问：late-arriving data 怎么办？</h2>
+        <ul>
+          <li><strong>watermark 列的盲区</strong>：迟到但时间戳<em>早于</em>高位的行会被跳过。<span class="no">单纯 watermark 不解决迟到数据。</span></li>
+          <li>对策 a：<strong>CDC</strong> —— 源开 CDC 后 update/delete 都能捕获，不依赖时间戳单调性。</li>
+          <li>对策 b：<strong>重叠窗口重拷</strong> —— 每次重处理最近 N 天；用 <strong>merge-based upsert</strong> 让重处理安全（幂等）。</li>
+          <li>对策 c：<strong>quarantine + 回放</strong> —— 校验失败的行进隔离路径，修复后按 run ID 回放，不污染主表。</li>
+        </ul>
+      </div>
+      <div class="card warnbox">
+        <h2>Lab 5 验证方式</h2>
+        <p class="small" style="line-height:1.6;">把 <code>orders_2024-03-01_copy.csv</code>（与 03-01 字节级相同）投递两次 → 验证 Silver <strong>无重复行</strong>；记录 run ID、输入/输出/拒绝行数。这就是"重复文件"演练的标准答案路径。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="srcbox"><span class="srclabel">来源</span><a href="https://learn.microsoft.com/en-us/fabric/data-factory/incremental-copy-job">Incremental copy in Copy job</a>（watermark/CDC/续传原文） · <a href="https://learn.microsoft.com/en-us/fabric/data-factory/copy-data-activity">How to copy data using copy activity</a> · <a href="https://learn.microsoft.com/en-us/fabric/fundamentals/delta-lake-overview">Delta Lake overview</a>（merge/upsert 语义）</div>
+</section>
+
+<!-- ================= Slide 6 · Q5 增量刷新 vs 全量刷新 ================= -->
+<section class="slide">
+  <div class="kicker">阶段 2 · Q5（Lab 5 → Gold 消费）</div>
+  <h1><span class="qtag">Q5</span>Semantic model：增量刷新 vs 全量刷新</h1>
+  <div class="subtitle">一句话：增量刷新按<strong>分区 + 时间窗口</strong>只拉新数据，解决大表刷新超时/内存问题；全量刷新适合<strong>小表、维表、以及历史数据会被修正</strong>的场景</div>
+
+  <div class="cols">
+    <div class="col">
+      <div class="card insight">
+        <h2>机制（Power BI / Fabric semantic model 文档）</h2>
+        <ul>
+          <li>增量刷新基于<strong>刷新策略</strong>（RangeStart/RangeEnd）：按日期列把数据切成分区，每次只刷新窗口内的分区，<span class="ok">自动化分区的创建与管理</span>。</li>
+          <li><strong>首次运行仍是全量</strong>；之后只处理新分区。</li>
+          <li>收益：刷新时间更短、内存占用更低、capacity 消耗更少 —— 大事实表的<span class="hl">必选项</span>。</li>
+          <li>可搭配 real-time data（推送）满足近实时需求。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Dataflow Gen2 也有自己的增量刷新</h2>
+        <p class="small" style="line-height:1.6;">数据在 ingestion 层就能只刷新新/变数据（需要目标支持增量刷新）—— 与 semantic model 层的增量刷新是<strong>两个不同层面</strong>，面试时别混：一个管"数据进湖"，一个管"模型刷新"。</p>
+      </div>
+    </div>
+    <div class="col">
+      <table>
+        <tr><th style="width:30%;">场景</th><th>选择与原因</th></tr>
+        <tr>
+          <td>大型事实表（Gold）</td>
+          <td><span class="ok">增量</span> —— 全量刷新会超时/撑爆内存；数据按时间 append-only</td>
+        </tr>
+        <tr>
+          <td>维表 / 小 lookup 表</td>
+          <td><span class="ok">全量</span> —— 数据量小，全量最简单且永远正确</td>
+        </tr>
+        <tr>
+          <td>历史数据会被修正/删除</td>
+          <td><span class="hl">全量</span>（或定期回填）—— 增量刷新不会自动重取窗口外的旧分区，<span class="no">源端对历史行的修改不会自动反映</span></td>
+        </tr>
+        <tr>
+          <td>无可靠日期列 / 转换不可分区</td>
+          <td><span class="ok">全量</span> —— 增量刷新要求可定义刷新策略的日期参数</td>
+        </tr>
+      </table>
+      <div class="card warnbox">
+        <h2>面试回答模板</h2>
+        <p class="small" style="line-height:1.65;">"大事实表用增量刷新 —— 按日期分区只刷新新窗口，解决刷新时长和内存；维表和小表直接全量。关键权衡是：<strong>增量刷新假设历史数据不可变</strong>，如果源端会修正历史行，要么全量、要么设计回填策略。ingestion 层（Dataflow Gen2 / copy job）的增量和模型层的增量要分开谈。"</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="srcbox"><span class="srclabel">来源</span><a href="https://learn.microsoft.com/en-us/power-bi/connect-data/incremental-refresh-overview">Configure incremental refresh and real-time data for Power BI semantic models</a> · <a href="https://learn.microsoft.com/en-us/power-bi/connect-data/incremental-refresh-configure">Configure incremental refresh for Power BI semantic models</a> · <a href="https://learn.microsoft.com/en-us/fabric/data-factory/dataflow-gen2-incremental-refresh">Incremental refresh in Dataflow Gen2</a></div>
+</section>
+
+<!-- ================= Slide 7 · 失败演练与可观测性 ================= -->
+<section class="slide">
+  <div class="kicker">阶段 2 · Lab 5 不可妥协项</div>
+  <h1>失败演练与运行可观测性</h1>
+  <div class="subtitle">LABS.md 要求：幂等重跑、watermark/增量、schema 校验、隔离路径、运行可观测 —— 用 lab5-data 逐条验证</div>
+
+  <table style="margin-bottom:1rem;">
+    <tr>
+      <th style="width:26%;">演练（LABS.md Lab 5）</th>
+      <th style="width:30%;">lab5-data 注入点</th>
+      <th>预期行为 / 验证方法</th>
+    </tr>
+    <tr>
+      <td>同一份文件投递两次</td>
+      <td><code>orders_2024-03-01_copy.csv</code>（与 03-01 字节级相同）</td>
+      <td><span class="ok">无重复行</span> —— merge by <code>order_id</code> 或分区覆盖；比对 Silver 行数与 distinct key 数</td>
+    </tr>
+    <tr>
+      <td>加一个可空列（schema 演进）</td>
+      <td><code>orders_2024-03-07/08.csv</code> 多 <code>comments</code> 列</td>
+      <td><span class="ok">受控演进</span> —— Delta schema evolution 或显式策略；旧分区该列为 NULL 不报错</td>
+    </tr>
+    <tr>
+      <td>注入格式错误的数据</td>
+      <td><code>orders_2024-03-06.csv</code>：8 行缺 <code>order_id</code>、5 行坏 <code>order_ts</code>、4 行负 <code>quantity</code></td>
+      <td><span class="ok">坏行进 quarantine</span>，主流程不中断；拒绝行数被记录</td>
+    </tr>
+  </table>
+
+  <div class="cols">
+    <div class="col">
+      <div class="card insight">
+        <h2>运行可观测性（每次 run 记录）</h2>
+        <ul>
+          <li><strong>run ID</strong> —— 关联 pipeline run / notebook 执行，可追溯可回放。</li>
+          <li><strong>输入行数 / 输出行数 / 拒绝行数</strong> —— 三者对账：in = out + rejected（+ 合法过滤）。</li>
+          <li>watermark 高位随 run 推进，失败时<strong>不前移</strong>（copy job 语义：从上次成功运行恢复）。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card warnbox">
+        <h2>交付物（LABS.md 原文要求）</h2>
+        <p class="small" style="line-height:1.6;">"可重复运行的 pipeline/notebook，加一段简短的<strong>失败与恢复记录</strong>。" —— 建议格式：演练场景 → 观察到的行为 → 根因 → 修复 → 重跑验证结果。这正是面试讲故事的素材。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="srcbox"><span class="srclabel">来源</span><code>LABS.md</code> Lab 5 · <code>lab5-data/README.md</code>（数据集与演练映射） · <a href="https://learn.microsoft.com/en-us/fabric/onelake/onelake-medallion-lakehouse-architecture">Medallion Lakehouse Architecture</a>（数据质量/隔离理念）</div>
+</section>
+
+<!-- ================= Slide 8 · 来源汇总 ================= -->
+<section class="slide">
+  <div class="kicker">附录</div>
+  <h1>权威来源汇总（Microsoft Learn）</h1>
+  <div class="subtitle">全部链接已于 2026-12-07 逐条验证（HTTP 200 + 标题核对）；按问题分组</div>
+
+  <div class="cols">
+    <div class="col">
+      <div class="card">
+        <h2>Q1 · OneLake / ADLS Gen2</h2>
+        <ul class="small" style="line-height:1.8;">
+          <li><a href="https://learn.microsoft.com/en-us/fabric/onelake/onelake-overview">OneLake, the unified data lake</a><br><span style="color:var(--muted);">fabric/onelake/onelake-overview</span></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/onelake/onelake-shortcuts">Unify Data Sources With OneLake Shortcuts</a><br><span style="color:var(--muted);">fabric/onelake/onelake-shortcuts</span></li>
+        </ul>
+        <h2 style="margin-top:0.8rem;">Q2 · SQL endpoint / Warehouse</h2>
+        <ul class="small" style="line-height:1.8;">
+          <li><a href="https://learn.microsoft.com/en-us/fabric/data-engineering/lakehouse-sql-analytics-endpoint">What is the SQL analytics endpoint for a lakehouse?</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/data-warehouse/data-warehousing">What Is Fabric Data Warehouse?</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/fundamentals/decision-guide-data-store">Fabric decision guide — choose a data store</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/data-engineering/lakehouse-overview">What is a lakehouse?</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2>Q3 · Medallion / workload</h2>
+        <ul class="small" style="line-height:1.8;">
+          <li><a href="https://learn.microsoft.com/en-us/fabric/onelake/onelake-medallion-lakehouse-architecture">Implement Medallion Lakehouse Architecture in Fabric</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/data-factory/decision-guide-data-movement">Comparing Copy Job, Mirroring, Copy Activity, and Eventstreams</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/data-engineering/how-to-use-notebook">How to use notebooks</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/data-factory/create-first-dataflow-gen2">Create your first Microsoft Fabric dataflow</a></li>
+        </ul>
+        <h2 style="margin-top:0.8rem;">Q4 / Q5 · 幂等与刷新</h2>
+        <ul class="small" style="line-height:1.8;">
+          <li><a href="https://learn.microsoft.com/en-us/fabric/data-factory/incremental-copy-job">Incremental copy in Copy job</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/data-factory/copy-data-activity">How to copy data using copy activity</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/fundamentals/delta-lake-overview">Delta Lake overview</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/power-bi/connect-data/incremental-refresh-overview">Configure incremental refresh and real-time data for Power BI semantic models</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/power-bi/connect-data/incremental-refresh-configure">Configure incremental refresh for Power BI semantic models</a></li>
+          <li><a href="https://learn.microsoft.com/en-us/fabric/data-factory/dataflow-gen2-incremental-refresh">Incremental refresh in Dataflow Gen2</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="srcbox"><span class="srclabel">说明</span>本地参考：<code>PLAN.md</code>（阶段 2 面试问题原文）、<code>LABS.md</code>（Lab 4–5 要求）、<code>README.md</code>（AWS→Microsoft 对照表）、<code>lab5-data/README.md</code>（可运行数据集）。注：Power BI 文档近期改版，旧路径 <code>transform-model/desktop-incremental-refresh</code> 已 404，以上为改版后的有效路径。</div>
+</section>
+
+<div class="footer">来源：PLAN.md 阶段 2 · LABS.md Lab 4–5 · lab5-data/ · Microsoft Learn（已验证 2026-12-07）</div>
+
+<div class="nav">
+  <button id="prev" title="上一页（←）">‹</button>
+  <div class="dots" id="dots"></div>
+  <span class="counter" id="counter"></span>
+  <button id="next" title="下一页（→）">›</button>
+</div>
+
+<script>
+  const slides = [...document.querySelectorAll('.slide')];
+  const dotsEl = document.getElementById('dots');
+  const counter = document.getElementById('counter');
+  let cur = 0;
+
+  slides.forEach((_, i) => {
+    const d = document.createElement('span');
+    d.className = 'dot' + (i === 0 ? ' on' : '');
+    d.onclick = () => go(i);
+    dotsEl.appendChild(d);
+  });
+
+  function go(i) {
+    cur = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((s, j) => s.classList.toggle('active', j === cur));
+    [...dotsEl.children].forEach((d, j) => d.classList.toggle('on', j === cur));
+    counter.textContent = (cur + 1) + ' / ' + slides.length;
+    location.hash = 's' + (cur + 1);
+  }
+
+  document.getElementById('prev').onclick = () => go(cur - 1);
+  document.getElementById('next').onclick = () => go(cur + 1);
+
+  addEventListener('keydown', e => {
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); go(cur + 1); }
+    else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); go(cur - 1); }
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(slides.length - 1);
+  });
+
+  const m = location.hash.match(/^#s(\d+)$/);
+  go(m ? +m[1] - 1 : 0);
+</script>
+</body>
+</html>
