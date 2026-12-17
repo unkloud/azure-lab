@@ -1,7 +1,7 @@
 {
   "stage": "stage4",
   "status": "PASS",
-  "timestampUtc": "2026-12-17T13:27:08.216146+00:00",
+  "timestampUtc": "2026-12-17T13:30:30.793356+00:00",
   "checks": {
     "ci_workflow_exists": true,
     "ci_workflow_valid_yaml": true,
@@ -63,10 +63,10 @@
     "latestCiRun": [
       {
         "conclusion": "success",
-        "databaseId": 50062988747,
-        "headSha": "73ce50e8184a09164d5f0e992a1367ad014dfb37",
+        "databaseId": 50063759471,
+        "headSha": "b00f61be55eebe46b75350ca34a8aef319acf0dc",
         "status": "completed",
-        "url": "https://github.com/unkloud/azure-lab/actions/runs/50062988747"
+        "url": "https://github.com/unkloud/azure-lab/actions/runs/50063759471"
       }
     ],
     "workspaceRoles": {

@@ -35,3 +35,4 @@
   - OIDC 实际 subject 是 GitHub immutable format：`repo:unkloud@35655311/azure-lab@1487748065:ref:refs/heads/agent/autolab`；已为该 subject 添加 federated credential（并保留普通 branch subject credential）。
   - 首次 workflow run 50062055192 失败于 OIDC subject 不匹配；修复后 run 50062161599（验证 OIDC + CI Graph skip）与 50062988747 均 success。
   - GitHub Actions Node20 deprecation 仅 warning，不影响运行结果。
+- 最终 CI 验证：`fabric-ci` run **50063759471** SUCCESS（`https://github.com/unkloud/azure-lab/actions/runs/50063759471`），validate（静态检查+self-test）与 deploy-test（OIDC 登录 → promote-test → OIDC 身份生成 cost report → verify cicd）全部步骤成功；运行后本地 `./labctl verify stage4` 再次 PASS，latestCiRun 已记录。
