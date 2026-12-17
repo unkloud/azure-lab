@@ -1,7 +1,7 @@
 {
   "stage": "stage4",
   "status": "PASS",
-  "timestampUtc": "2026-12-17T13:15:23.949972+00:00",
+  "timestampUtc": "2026-12-17T13:27:08.216146+00:00",
   "checks": {
     "ci_workflow_exists": true,
     "ci_workflow_valid_yaml": true,
@@ -9,10 +9,12 @@
     "ci_uses_azure_login_oidc": true,
     "ci_no_secrets_in_workflow": true,
     "ci_uses_promote_test": true,
+    "ci_allows_no_subscriptions": true,
     "ci_app_exists": true,
     "ci_app_has_no_client_secret": true,
     "federation_for_repo_branch": true,
     "federation_issuer_github": true,
+    "federation_for_immutable_repo_branch": true,
     "dev_sp_role": true,
     "test_sp_role": true,
     "test_workspace_exists": true,
@@ -39,6 +41,16 @@
     "federatedCredentials": [
       {
         "issuer": "https://token.actions.githubusercontent.com",
+        "name": "github-immutable-main",
+        "subject": "repo:unkloud@35655311/azure-lab@1487748065:ref:refs/heads/main"
+      },
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "name": "github-immutable-agent-autolab",
+        "subject": "repo:unkloud@35655311/azure-lab@1487748065:ref:refs/heads/agent/autolab"
+      },
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
         "name": "github-agent-autolab",
         "subject": "repo:unkloud/azure-lab:ref:refs/heads/agent/autolab"
       },
@@ -46,6 +58,15 @@
         "issuer": "https://token.actions.githubusercontent.com",
         "name": "github-main",
         "subject": "repo:unkloud/azure-lab:ref:refs/heads/main"
+      }
+    ],
+    "latestCiRun": [
+      {
+        "conclusion": "success",
+        "databaseId": 50062988747,
+        "headSha": "73ce50e8184a09164d5f0e992a1367ad014dfb37",
+        "status": "completed",
+        "url": "https://github.com/unkloud/azure-lab/actions/runs/50062988747"
       }
     ],
     "workspaceRoles": {

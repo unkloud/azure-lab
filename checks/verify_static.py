@@ -34,6 +34,7 @@ def main() -> int:
         check("client-secret" not in text.lower(), f"{wf.name}: no client secret allowed")
     ci = (wf_dir / "fabric-ci.yml").read_text(encoding="utf-8") if (wf_dir / "fabric-ci.yml").exists() else ""
     check("azure/login@v2" in ci, "fabric-ci.yml must use azure/login@v2 OIDC")
+    check("allow-no-subscriptions: true" in ci, "fabric-ci.yml must set allow-no-subscriptions: true")
     check("promote-test" in ci, "fabric-ci.yml must run labctl promote-test")
     check("verify cicd" in ci, "fabric-ci.yml must run labctl verify cicd")
 

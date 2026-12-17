@@ -17,3 +17,8 @@
 | 2026-12-17 | 语义模型建模方式 | Import / DirectLake | DirectLake from OneLake `gold_orders_daily`，用 TMDL updateDefinition 加度量 | 免数据复制与导入刷新；DAX 可直接验证 | DAX executeQueries 返回 gold_rows=180 | 是 |
 | 2026-12-17 | Azure subscription 与默认身份不同 | 切换订阅 / 保持当前身份 | 保持 `fabriclearner` tenant-level 身份；不操作 `xwang.au@outlook.com` 订阅 | 不改变登录上下文；不创建计费资源 | `az account list` 显示两个上下文；cost report 记录账号上下文 | 是 |
 | 2026-12-17 | test 工作区创建/绑定 | 让 SP 创建 workspace / 用户预先创建 | 由用户身份创建 AutoLab_TEST 并赋 SP Contributor | 租户设置 SP 不允许创建 workspace（`ServicePrincipalAccessGlobalAPIs=false`），SP 可调用公共 API 为 true | Tenant settings 只读输出；workspace roleAssignments 验证 | 是 |
+
+| 日期 | 问题 | 选项 | 决策 | 理由 | 证据/影响 | 可逆 |
+|---|---|---|---|---|---|---|
+| 2026-12-17 | GitHub OIDC federated credential subject 格式 | 普通 repo:owner/repo / immutable repo:owner@id/repo@id | 两种 subject 都保留；以实际日志中的 immutable subject 为准 | GitHub 实际签发 immutable subject；OIDC 不匹配会 AADSTS700213 | run 50062055192 失败日志、run 50062988747 success | 是 |
+| 2026-12-17 | CI 中是否校验 Microsoft Graph app/federation | 强依赖 / 本地完整校验 + CI 跳过 Graph 读取 | CI 内跳过 az ad Graph 读取（SP 无 Graph app read），仍执行 live Fabric binding/role 检查；本地完整校验 | 避免为读取 app 元数据授予过宽 Graph 权限，保持最小权限 | verify stage4 本地 PASS 且 latestCiRun success；CI 中 promote-test/verify cicd 均成功 | 是 |

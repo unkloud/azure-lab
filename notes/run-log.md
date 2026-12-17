@@ -28,3 +28,10 @@
 - U4 预配置与验证: `artifacts/stage4/summary.json` PASS：`.github/workflows/fabric-ci.yml` 使用 `id-token: write` + `azure/login@v2` OIDC；应用 `AutoLab-CI` appId `d80ee67f-a34f-4587-85de-4615ef1f42fc`（无 passwordCredential）配置 GitHub 联邦凭据；SP `b09a1020-96b9-473f-b3b7-e8132bc17ec9` 在 AutoLab 与 AutoLab_TEST 均为 Contributor；`AutoLab_TEST` (`c9526937-f6d4-483b-99f7-39a78112277e`) 绑定同一 FTL4 trial；`labctl promote-test` 已将 notebooks/pipeline 复制到 TEST 并重映射 ID，绑定验证无 DEV ID 泄漏；参数文件 `fabric/autolab/config/{dev,test}.json` 无硬编码 GUID。
 - U5 PASS: `artifacts/stage5/summary.json`：`reports/cost-report-20261217.json` + `.md` 生成并通过 schema 检查；cost-report workflow 每周 cron + OIDC；runbook 存在；AutoLab 仅使用 trial capacity；Azure budget 分支记录为 N/A（只通知，不停资源）。
 - U6 PASS: `artifacts/stage6/summary.json`：`docs/microsoft-data-stack.md` 必需章节/本地链接检查通过；`AGENTS.md` 极简；`docs/no-prose-audit.md` 已记录。
+  - U2 最终幂等验证（真实 pipeline 重跑）：更新后的 pipeline job `e8d4c097-dab4-486d-ba84-1fcb49480101` **Completed**（start 13:15:48Z, end 13:22:16Z，含 Silver/Gold 在 trial 430 后的 retry backoff）；`verify stage2 --compare-baseline` => **PASS**，bronze/silver/quarantine/gold/watermark 行数与 baseline 完全一致（2700/1500/17/180/1），`etl_run_log` 5 → 8（每次 pipeline run 三个 stage 各加 1 条），证明重复运行幂等。
+- U4 最终 CI/CD 证据：GitHub Actions `fabric-ci` run **50062988747** SUCCESS（`https://github.com/unkloud/azure-lab/actions/runs/50062988747`）：
+  - validate job：静态检查 + `labctl self-test` 通过；
+  - deploy-test job：Azure OIDC 登录成功（无 client secret）；`labctl promote-test` 成功；`labctl report cost` 在 OIDC SP 身份下成功生成报告；`labctl verify cicd` 通过（binding 无 DEV 泄漏、TEST pipeline ID 重映射、无硬编码 GUID、OIDC 配置均 PASS）。
+  - OIDC 实际 subject 是 GitHub immutable format：`repo:unkloud@35655311/azure-lab@1487748065:ref:refs/heads/agent/autolab`；已为该 subject 添加 federated credential（并保留普通 branch subject credential）。
+  - 首次 workflow run 50062055192 失败于 OIDC subject 不匹配；修复后 run 50062161599（验证 OIDC + CI Graph skip）与 50062988747 均 success。
+  - GitHub Actions Node20 deprecation 仅 warning，不影响运行结果。
