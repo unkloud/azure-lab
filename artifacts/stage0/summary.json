@@ -1,7 +1,7 @@
 {
   "stage": "stage0",
   "status": "PASS",
-  "timestampUtc": "2026-12-17T13:00:03.559056+00:00",
+  "timestampUtc": "2026-12-17T13:27:36.675085+00:00",
   "checks": {
     "fabric_token_and_api": true,
     "active_trial_capacity": true,
@@ -31,6 +31,15 @@
       {
         "id": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
         "displayName": "AutoLab",
+        "type": "Workspace",
+        "capacityId": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
+        "licensingInfo": {
+          "licensingMode": "Trial"
+        }
+      },
+      {
+        "id": "c9526937-f6d4-483b-99f7-39a78112277e",
+        "displayName": "AutoLab_TEST",
         "type": "Workspace",
         "capacityId": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
         "licensingInfo": {
@@ -74,7 +83,7 @@
         "execution": 600000
       }
     },
-    "node_version": "",
+    "node_version": "v25.6.1",
     "autolab_exists": true,
     "autolab": {
       "id": "2a687011-aaf5-4993-92e7-58f0c217c0ea",

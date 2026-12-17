@@ -1,7 +1,7 @@
 {
   "stage": "stage6",
   "status": "PASS",
-  "timestampUtc": "2026-12-17T13:13:57.614710+00:00",
+  "timestampUtc": "2026-12-17T13:28:17.340739+00:00",
   "checks": {
     "knowledge_doc_exists": true,
     "required_sections_present": true,

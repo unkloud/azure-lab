@@ -1,6 +1,6 @@
 # AutoLab Cost & Capacity Report (20261217)
 
-Generated: 2026-12-17T13:13:57.469243+00:00
+Generated: 2026-12-17T13:28:17.202469+00:00
 
 ## Fabric capacities
 - Trial-20261206T005132Z-63g57ebf5EiBCJ6INsKHTQ | sku=FTL4 | state=Active | region=Australia East | id=98c546b5-8de8-4f9f-a340-c46e147dc7d3

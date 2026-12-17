@@ -1,7 +1,7 @@
 {
   "stage": "stage5",
   "status": "PASS",
-  "timestampUtc": "2026-12-17T13:13:57.470007+00:00",
+  "timestampUtc": "2026-12-17T13:28:17.203203+00:00",
   "checks": {
     "autolab_exists": true,
     "autolab_uses_trial_capacity": true,
@@ -20,7 +20,7 @@
     "reportPath": "/home/ew/文档/ChatGPT/WORK/reports/cost-report-20261217.json",
     "report": {
       "schemaVersion": "1.0",
-      "generatedAtUtc": "2026-12-17T13:13:57.469243+00:00",
+      "generatedAtUtc": "2026-12-17T13:28:17.202469+00:00",
       "azureSubscriptionContext": {
         "note": "Budget alert requires explicit subscription identity; this report uses Fabric-side data only unless configured.",
         "accounts": [
