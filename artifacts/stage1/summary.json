@@ -1,0 +1,56 @@
+{
+  "stage": "stage1",
+  "status": "PASS",
+  "timestampUtc": "2026-12-17T13:17:54.918872+00:00",
+  "checks": {
+    "autolab_exists": true,
+    "autolab_bound_to_trial": true,
+    "autolab_bound_to_trial_capacity": true,
+    "autolakehouse_exists": true,
+    "sample_csvs_in_onelake": true,
+    "existing_learning_workspaces_present": true
+  },
+  "evidence": {
+    "lakehouse": {
+      "id": "470053cb-bb77-4328-adc7-0d323dcbecdf",
+      "type": "Lakehouse",
+      "displayName": "AutoLakehouse",
+      "description": "AutoLab medallion lakehouse",
+      "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+      "logicalId": null
+    },
+    "landingFiles": [
+      "orders_2024-03-01.csv",
+      "orders_2024-03-01_copy.csv",
+      "orders_2024-03-02.csv",
+      "orders_2024-03-03.csv",
+      "orders_2024-03-04.csv",
+      "orders_2024-03-05.csv",
+      "orders_2024-03-06.csv",
+      "orders_2024-03-07.csv",
+      "orders_2024-03-08.csv"
+    ],
+    "expectedFiles": [
+      "orders_2024-03-01.csv",
+      "orders_2024-03-01_copy.csv",
+      "orders_2024-03-02.csv",
+      "orders_2024-03-03.csv",
+      "orders_2024-03-04.csv",
+      "orders_2024-03-05.csv",
+      "orders_2024-03-06.csv",
+      "orders_2024-03-07.csv",
+      "orders_2024-03-08.csv"
+    ],
+    "workspace": {
+      "id": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+      "displayName": "AutoLab",
+      "description": "Autonomous lab workspace (agent-managed)",
+      "type": "Workspace",
+      "capacityId": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
+      "capacityRegion": "Australia East",
+      "licensingInfo": {
+        "licensingMode": "Trial"
+      }
+    }
+  }
+}

@@ -1,0 +1,218 @@
+{
+  "stage": "stage4",
+  "status": "PASS",
+  "timestampUtc": "2026-12-17T13:15:23.949972+00:00",
+  "checks": {
+    "ci_workflow_exists": true,
+    "ci_workflow_valid_yaml": true,
+    "ci_uses_oidc_permission": true,
+    "ci_uses_azure_login_oidc": true,
+    "ci_no_secrets_in_workflow": true,
+    "ci_uses_promote_test": true,
+    "ci_app_exists": true,
+    "ci_app_has_no_client_secret": true,
+    "federation_for_repo_branch": true,
+    "federation_issuer_github": true,
+    "dev_sp_role": true,
+    "test_sp_role": true,
+    "test_workspace_exists": true,
+    "test_workspace_bound_to_trial": true,
+    "parameter_files_exist": true,
+    "no_hardcoded_guid_in_parameter_files": true,
+    "test_lakehouse_exists": true,
+    "test_notebooks_bound_to_test_no_dev_leak": true,
+    "test_pipeline_exists": true,
+    "test_pipeline_parameterized_ids": true,
+    "static_verification_passes": true
+  },
+  "evidence": {
+    "ciWorkflowJobs": [
+      "validate",
+      "deploy-test"
+    ],
+    "ciApp": {
+      "appId": "d80ee67f-a34f-4587-85de-4615ef1f42fc",
+      "displayName": "AutoLab-CI",
+      "keyCredentials": [],
+      "passwordCredentials": []
+    },
+    "federatedCredentials": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "name": "github-agent-autolab",
+        "subject": "repo:unkloud/azure-lab:ref:refs/heads/agent/autolab"
+      },
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "name": "github-main",
+        "subject": "repo:unkloud/azure-lab:ref:refs/heads/main"
+      }
+    ],
+    "workspaceRoles": {
+      "AutoLab": {
+        "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+        "servicePrincipalRole": "Contributor",
+        "roles": [
+          {
+            "principal": "Fabric Learner",
+            "type": "User",
+            "role": "Admin"
+          },
+          {
+            "principal": "AutoLab-CI",
+            "type": "ServicePrincipal",
+            "role": "Contributor"
+          }
+        ]
+      },
+      "AutoLab_TEST": {
+        "workspaceId": "c9526937-f6d4-483b-99f7-39a78112277e",
+        "servicePrincipalRole": "Contributor",
+        "roles": [
+          {
+            "principal": "Fabric Learner",
+            "type": "User",
+            "role": "Admin"
+          },
+          {
+            "principal": "AutoLab-CI",
+            "type": "ServicePrincipal",
+            "role": "Contributor"
+          }
+        ]
+      }
+    },
+    "parameterFiles": [
+      "dev.json",
+      "test.json"
+    ],
+    "testLakehouse": {
+      "id": "b428221d-85ff-49a4-82da-2b337870b9a0",
+      "type": "Lakehouse",
+      "displayName": "AutoLakehouse",
+      "description": "AutoLab medallion lakehouse",
+      "workspaceId": "c9526937-f6d4-483b-99f7-39a78112277e",
+      "logicalId": null
+    },
+    "testNotebookBinding": {
+      "autolab_bronze_ingest": {
+        "exists": true,
+        "has_test_workspace_id": true,
+        "has_test_lakehouse_id": true,
+        "leaks_dev_workspace_id": false,
+        "leaks_dev_lakehouse_id": false
+      },
+      "autolab_silver_transform": {
+        "exists": true,
+        "has_test_workspace_id": true,
+        "has_test_lakehouse_id": true,
+        "leaks_dev_workspace_id": false,
+        "leaks_dev_lakehouse_id": false
+      },
+      "autolab_gold_aggregate": {
+        "exists": true,
+        "has_test_workspace_id": true,
+        "has_test_lakehouse_id": true,
+        "leaks_dev_workspace_id": false,
+        "leaks_dev_lakehouse_id": false
+      }
+    },
+    "testPipelineActivities": [
+      {
+        "name": "bronze_ingest",
+        "type": "TridentNotebook",
+        "dependsOn": [],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 90,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "7a2e471f-2313-4ecf-a4e7-108d3b46bc6f",
+          "workspaceId": "c9526937-f6d4-483b-99f7-39a78112277e"
+        }
+      },
+      {
+        "name": "silver_transform",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "bronze_ingest",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 90,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "1bf48d4f-c775-487d-94ff-c00a3d62dd71",
+          "workspaceId": "c9526937-f6d4-483b-99f7-39a78112277e"
+        }
+      },
+      {
+        "name": "gold_aggregate",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "silver_transform",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 90,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "34d7656b-e835-4029-a23b-44862f8c88de",
+          "workspaceId": "c9526937-f6d4-483b-99f7-39a78112277e"
+        }
+      }
+    ],
+    "promoteTest": {
+      "timestampUtc": "2026-12-17T13:15:03.278517+00:00",
+      "devWorkspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+      "testWorkspaceId": "c9526937-f6d4-483b-99f7-39a78112277e",
+      "devLakehouseId": "470053cb-bb77-4328-adc7-0d323dcbecdf",
+      "testLakehouseId": "b428221d-85ff-49a4-82da-2b337870b9a0",
+      "promotedNotebooks": {
+        "autolab_bronze_ingest": "7a2e471f-2313-4ecf-a4e7-108d3b46bc6f",
+        "autolab_silver_transform": "1bf48d4f-c775-487d-94ff-c00a3d62dd71",
+        "autolab_gold_aggregate": "34d7656b-e835-4029-a23b-44862f8c88de"
+      },
+      "promotedPipelineId": "983a665a-d83d-438f-8545-5de849832b82",
+      "uploadedTestFiles": [
+        "orders_2024-03-01.csv",
+        "orders_2024-03-01_copy.csv",
+        "orders_2024-03-02.csv",
+        "orders_2024-03-03.csv",
+        "orders_2024-03-04.csv",
+        "orders_2024-03-05.csv",
+        "orders_2024-03-06.csv",
+        "orders_2024-03-07.csv",
+        "orders_2024-03-08.csv"
+      ]
+    },
+    "staticVerification": {
+      "cmd": [
+        "python3",
+        "/home/ew/文档/ChatGPT/WORK/checks/verify_static.py"
+      ],
+      "returncode": 0,
+      "stdout": "{\n  \"status\": \"PASS\",\n  \"checks\": [\n    \"workflows\",\n    \"parameter_files\",\n    \"no_secrets\",\n    \"python_compile\"\n  ]\n}\n",
+      "stderr": ""
+    }
+  }
+}

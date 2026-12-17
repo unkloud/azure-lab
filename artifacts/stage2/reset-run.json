@@ -1,0 +1,24 @@
+{
+  "item": {
+    "id": "22a39323-2dd6-4d68-837f-c43b96b362da",
+    "type": "Notebook",
+    "displayName": "autolab_reset_medallion",
+    "description": "",
+    "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea"
+  },
+  "jobInstanceId": "a39bfa39-4a1e-4b7a-b4a8-63343f2e3876",
+  "location": "https://api.fabric.microsoft.com/v1/workspaces/2a687011-aaf5-4993-92e7-58f0c217c0ea/items/22a39323-2dd6-4d68-837f-c43b96b362da/jobs/instances/a39bfa39-4a1e-4b7a-b4a8-63343f2e3876",
+  "statusUrl": "/workspaces/2a687011-aaf5-4993-92e7-58f0c217c0ea/items/22a39323-2dd6-4d68-837f-c43b96b362da/jobs/instances/a39bfa39-4a1e-4b7a-b4a8-63343f2e3876",
+  "job": {
+    "id": "a39bfa39-4a1e-4b7a-b4a8-63343f2e3876",
+    "itemId": "22a39323-2dd6-4d68-837f-c43b96b362da",
+    "jobType": "RunNotebook",
+    "invokeType": "Manual",
+    "status": "Completed",
+    "failureReason": null,
+    "rootActivityId": "16a21841-687f-45bf-873e-2f554ce60012",
+    "startTimeUtc": "2026-12-17T13:09:38.1023234",
+    "endTimeUtc": "2026-12-17T13:10:02.3710975"
+  },
+  "timestampUtc": "2026-12-17T13:10:07.394311+00:00"
+}

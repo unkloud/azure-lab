@@ -1,0 +1,12 @@
+{
+  "setAtUtc": "2026-12-17T13:15:41.688825+00:00",
+  "counts": {
+    "bronze_orders": 2700,
+    "bronze_file_ledger": 9,
+    "silver_orders": 1500,
+    "silver_orders_quarantine": 17,
+    "etl_watermark": 1,
+    "gold_orders_daily": 180
+  },
+  "etl_run_log": 5
+}

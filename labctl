@@ -1,0 +1,1493 @@
+#!/usr/bin/env python3
+"""labctl — deterministic automation driver for the AutoLab Fabric lab.
+
+Design goals (Lauren Tan trust pyramid):
+- deterministic commands, JSON output, --dry-run for writes
+- every verify writes artifacts/<stage>/summary.json from live probes
+- no secrets are stored; tokens are fetched from Azure CLI at runtime
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import requests
+
+ROOT = Path(__file__).resolve().parent
+FABRIC = "https://api.fabric.microsoft.com/v1"
+POWERBI = "https://api.powerbi.com/v1.0/myorg"
+ONELAKE = "https://onelake.dfs.fabric.microsoft.com"
+STORAGE_RESOURCE = "https://storage.azure.com/"
+FABRIC_RESOURCE = "https://api.fabric.microsoft.com"
+PBI_RESOURCE = "https://analysis.windows.net/powerbi/api"
+
+WORKSPACE_NAME = "AutoLab"
+LAKEHOUSE_NAME = "AutoLakehouse"
+PIPELINE_NAME = "AutoLab_medallion_pipeline"
+SEMANTIC_MODEL_NAME = "AutoLab_Orders_Model"
+NOTEBOOK_SOURCES = {
+    "bronze_ingest": "fabric/autolab/notebooks/bronze_ingest.ipynb",
+    "silver_transform": "fabric/autolab/notebooks/silver_transform.ipynb",
+    "gold_aggregate": "fabric/autolab/notebooks/gold_aggregate.ipynb",
+}
+NOTEBOOK_NAMES = {
+    "bronze_ingest": "autolab_bronze_ingest",
+    "silver_transform": "autolab_silver_transform",
+    "gold_aggregate": "autolab_gold_aggregate",
+}
+SAMPLE_DIR = ROOT / "fabric-iac-lab-suite" / "lab5-data" / "sample"
+FORBIDDEN_WORKSPACES = {"My workspace", "FabricLearnerLab"}
+EXPECTED_TABLES = [
+    "bronze_orders",
+    "bronze_file_ledger",
+    "silver_orders",
+    "silver_orders_quarantine",
+    "etl_watermark",
+    "gold_orders_daily",
+    "etl_run_log",
+]
+
+_token_cache: dict[str, tuple[str, float]] = {}
+_workspace_cache: dict[str, Any] = {}
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def token(resource: str) -> str:
+    cached = _token_cache.get(resource)
+    if cached and cached[1] > time.time():
+        return cached[0]
+    out = subprocess.check_output(
+        ["az", "account", "get-access-token", "--resource", resource,
+         "--query", "accessToken", "-o", "tsv"],
+        text=True, stderr=subprocess.PIPE,
+    ).strip()
+    if not out:
+        raise RuntimeError(f"Failed to acquire token for {resource}")
+    # az tokens are typically valid ~1h; refresh conservatively after 45m
+    _token_cache[resource] = (out, time.time() + 2700)
+    return out
+
+
+def raw_http(method: str, url: str, *, res: str = FABRIC_RESOURCE,
+             body: Any = None, headers: dict[str, str] | None = None,
+             data: bytes | None = None, timeout: int = 90,
+             retries: int = 4) -> requests.Response:
+    hdrs = {"Authorization": f"Bearer {token(res)}"}
+    if headers:
+        hdrs.update(headers)
+    payload = data
+    if body is not None:
+        payload = json.dumps(body).encode("utf-8")
+        hdrs.setdefault("Content-Type", "application/json")
+    delay = 2
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            r = requests.request(method, url, headers=hdrs, data=payload, timeout=timeout)
+        except requests.RequestException as exc:
+            last = exc
+            if attempt == retries:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 20)
+            continue
+        if r.status_code in (429, 430, 500, 502, 503, 504) and attempt < retries:
+            ra = r.headers.get("Retry-After")
+            try:
+                wait = int(float(ra)) if ra else delay
+            except ValueError:
+                wait = delay
+            wait = max(2, min(wait, 90))
+            time.sleep(wait)
+            delay = min(delay * 2, 30)
+            continue
+        last = r
+        break
+    if last is None:
+        raise RuntimeError("request failed without response")
+    return last
+
+
+def api(method: str, path: str, body: Any = None, *, expect: tuple[int, ...] = (200, 201, 202, 204),
+        poll: bool = True, timeout: int = 600, res: str = FABRIC_RESOURCE) -> Any:
+    url = path if path.startswith("http") else FABRIC + path
+    r = raw_http(method, url, res=res, body=body)
+    if r.status_code not in expect:
+        text = r.text[:2000]
+        raise RuntimeError(f"{method} {url} -> HTTP {r.status_code}: {text}")
+    if poll and r.status_code == 202:
+        op_id = r.headers.get("x-ms-operation-id")
+        if op_id:
+            return wait_operation(op_id, timeout=timeout)
+        # fallback: poll Location header
+        loc = r.headers.get("Location")
+        if loc:
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                rr = raw_http("GET", loc)
+                if rr.status_code in (200, 201) and rr.content:
+                    try:
+                        data = rr.json()
+                        if isinstance(data, dict) and data.get("status") in ("Succeeded", "Failed"):
+                            if data.get("status") == "Failed":
+                                raise RuntimeError(f"Operation failed: {data}")
+                            return data
+                    except ValueError:
+                        pass
+                time.sleep(3)
+            raise RuntimeError(f"Timed out waiting for LRO {loc}")
+        return None
+    if r.status_code == 204 or not r.content:
+        return None
+    try:
+        return r.json()
+    except ValueError:
+        return {"raw": r.text}
+
+
+def wait_operation(op_id: str, timeout: int = 600) -> Any:
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        rr = raw_http("GET", f"{FABRIC}/operations/{op_id}")
+        if rr.status_code != 200:
+            raise RuntimeError(f"GET operation {op_id} -> {rr.status_code}: {rr.text[:500]}")
+        data = rr.json()
+        last = data
+        status = data.get("status")
+        if status == "Succeeded":
+            res = raw_http("GET", f"{FABRIC}/operations/{op_id}/result")
+            if res.status_code == 200 and res.content:
+                try:
+                    return res.json()
+                except ValueError:
+                    return {"raw": res.text}
+            return data
+        if status == "Failed":
+            raise RuntimeError(f"Operation {op_id} failed: {json.dumps(data)[:1000]}")
+        time.sleep(3)
+    raise RuntimeError(f"Operation {op_id} timed out; last={last}")
+
+
+def write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def list_workspaces() -> list[dict[str, Any]]:
+    data = api("GET", "/workspaces")
+    return data.get("value", []) if isinstance(data, dict) else []
+
+
+def list_capacities() -> list[dict[str, Any]]:
+    data = api("GET", "/capacities")
+    return data.get("value", []) if isinstance(data, dict) else []
+
+
+def find_trial_capacity() -> dict[str, Any]:
+    caps = list_capacities()
+    trials = [c for c in caps if str(c.get("sku", "")).upper().startswith("FTL") and c.get("state") == "Active"]
+    if not trials:
+        raise RuntimeError("No active Fabric trial (FTL*) capacity found")
+    return trials[0]
+
+
+def find_workspace(name: str = WORKSPACE_NAME) -> dict[str, Any] | None:
+    for ws in list_workspaces():
+        if ws.get("displayName") == name:
+            return ws
+    return None
+
+
+def require_workspace(name: str = WORKSPACE_NAME) -> dict[str, Any]:
+    ws = find_workspace(name)
+    if not ws:
+        raise RuntimeError(f"Workspace {name!r} does not exist; run `labctl bootstrap` first")
+    return ws
+
+
+def list_items(ws_id: str, item_type: str | None = None) -> list[dict[str, Any]]:
+    path = f"/workspaces/{ws_id}/items"
+    data = api("GET", path)
+    items = data.get("value", []) if isinstance(data, dict) else []
+    if item_type:
+        items = [i for i in items if i.get("type") == item_type]
+    return items
+
+
+def find_item(ws_id: str, name: str, item_type: str | None = None) -> dict[str, Any] | None:
+    for item in list_items(ws_id, item_type):
+        if item.get("displayName") == name:
+            return item
+    return None
+
+
+def ensure_workspace(dry_run: bool = False) -> dict[str, Any]:
+    ws = find_workspace()
+    cap = find_trial_capacity()
+    if ws:
+        return ws
+    plan = {"action": "create_workspace", "displayName": WORKSPACE_NAME, "capacityId": cap["id"]}
+    if dry_run:
+        return {"dryRun": True, "plan": plan}
+    created = api("POST", "/workspaces", {
+        "displayName": WORKSPACE_NAME,
+        "description": "Autonomous lab workspace (agent-managed)",
+        "capacityId": cap["id"],
+    })
+    if isinstance(created, dict) and created.get("id"):
+        ws = created
+    else:
+        ws = find_workspace()
+    if not ws:
+        raise RuntimeError("Workspace creation did not yield a workspace")
+    # ensure capacity assignment if API ignored capacityId
+    if ws.get("capacityId") != cap["id"]:
+        api("POST", f"/workspaces/{ws['id']}/assignToCapacity", {"capacityId": cap["id"]})
+        # refresh
+        ws = api("GET", f"/workspaces/{ws['id']}")
+    return ws
+
+
+def ensure_lakehouse(ws: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
+    existing = find_item(ws["id"], LAKEHOUSE_NAME, "Lakehouse")
+    if existing:
+        return existing
+    plan = {"action": "create_lakehouse", "displayName": LAKEHOUSE_NAME}
+    if dry_run:
+        return {"dryRun": True, "plan": plan}
+    created = api("POST", f"/workspaces/{ws['id']}/items", {
+        "displayName": LAKEHOUSE_NAME,
+        "type": "Lakehouse",
+        "description": "AutoLab medallion lakehouse",
+    })
+    lh = existing
+    if isinstance(created, dict) and created.get("id"):
+        lh = created
+    else:
+        # Poll item list briefly
+        for _ in range(20):
+            lh = find_item(ws["id"], LAKEHOUSE_NAME, "Lakehouse")
+            if lh:
+                break
+            time.sleep(2)
+    if not lh:
+        raise RuntimeError("Lakehouse creation did not yield an item")
+    return lh
+
+
+def onelake_headers() -> dict[str, str]:
+    return {"Authorization": f"Bearer {token(STORAGE_RESOURCE)}"}
+
+
+def ensure_onelake_dir(ws_id: str, lh_id: str, rel_dir: str) -> None:
+    url = f"{ONELAKE}/{ws_id}/{lh_id}/{rel_dir}"
+    r = raw_http("PUT", f"{url}?resource=directory", res=STORAGE_RESOURCE,
+                 headers={"Content-Length": "0"})
+    if r.status_code not in (200, 201, 409):
+        raise RuntimeError(f"create dir {rel_dir} -> {r.status_code}: {r.text[:500]}")
+
+
+def upload_oneLake_file(ws_id: str, lh_id: str, rel_path: str, content: bytes) -> None:
+    rel_path = rel_path.strip("/")
+    parent = "/".join(rel_path.split("/")[:-1])
+    if parent:
+        ensure_onelake_dir(ws_id, lh_id, parent)
+    url = f"{ONELAKE}/{ws_id}/{lh_id}/{rel_path}"
+    # delete existing own file (idempotent re-upload)
+    raw_http("DELETE", url, res=STORAGE_RESOURCE)
+    r = raw_http("PUT", f"{url}?resource=file", res=STORAGE_RESOURCE,
+                 headers={"Content-Length": "0"})
+    if r.status_code not in (200, 201, 409):
+        raise RuntimeError(f"create file {rel_path} -> {r.status_code}: {r.text[:500]}")
+    if content:
+        r = raw_http("PATCH", f"{url}?action=append&position=0", res=STORAGE_RESOURCE,
+                     data=content, headers={"Content-Type": "application/octet-stream",
+                                            "Content-Length": str(len(content))})
+        if r.status_code not in (200, 202):
+            raise RuntimeError(f"append {rel_path} -> {r.status_code}: {r.text[:500]}")
+        r = raw_http("PATCH", f"{url}?action=flush&position={len(content)}", res=STORAGE_RESOURCE,
+                     data=b"", headers={"Content-Length": "0"})
+        if r.status_code not in (200, 202):
+            raise RuntimeError(f"flush {rel_path} -> {r.status_code}: {r.text[:500]}")
+
+
+def onelake_list(ws_id: str, lh_id: str, rel_dir: str) -> list[dict[str, Any]]:
+    url = f"{ONELAKE}/{ws_id}/{lh_id}/{rel_dir.strip('/')}?resource=filesystem&recursive=false"
+    r = raw_http("GET", url, res=STORAGE_RESOURCE)
+    if r.status_code == 404:
+        return []
+    if r.status_code != 200:
+        raise RuntimeError(f"list {rel_dir} -> {r.status_code}: {r.text[:500]}")
+    return r.json().get("paths", [])
+
+
+def upload_samples(ws: dict[str, Any], lh: dict[str, Any], *, include_drills: bool = True,
+                   dry_run: bool = False) -> list[str]:
+    files = sorted(p.name for p in SAMPLE_DIR.glob("*.csv"))
+    if not include_drills:
+        files = [f for f in files if "_copy" not in f and f not in {
+            "orders_2024-03-06.csv", "orders_2024-03-07.csv", "orders_2024-03-08.csv"}]
+    if dry_run:
+        return files
+    for f in files:
+        upload_oneLake_file(ws["id"], lh["id"], f"Files/landing/{f}", (SAMPLE_DIR / f).read_bytes())
+    return files
+
+
+def platform_part(item_type: str, display_name: str) -> dict[str, Any]:
+    logical = str(uuid.uuid5(uuid.NAMESPACE_URL, f"autolab/{item_type}/{display_name}"))
+    return {
+        "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+        "metadata": {"type": item_type, "displayName": display_name},
+        "config": {"version": "2.0", "logicalId": logical},
+    }
+
+
+def b64(text: str) -> str:
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def notebook_content_from_ipynb(ipynb_path: Path, ws_id: str, lh_id: str, lh_name: str) -> str:
+    nb = json.loads(ipynb_path.read_text(encoding="utf-8"))
+    metadata = {
+        "kernel_info": {"name": "synapse_pyspark"},
+        "dependencies": {
+            "lakehouse": {
+                "default_lakehouse": lh_id,
+                "default_lakehouse_name": lh_name,
+                "default_lakehouse_workspace_id": ws_id,
+                "known_lakehouses": [{"id": lh_id}],
+            }
+        },
+    }
+    out: list[str] = ["# Fabric notebook source", "", "# METADATA ********************", ""]
+    for line in json.dumps(metadata, indent=2).splitlines():
+        out.append("# META " + line)
+    out.append("")
+    for cell in nb.get("cells", []):
+        src = "".join(cell.get("source", []))
+        if cell.get("cell_type") == "markdown":
+            out += ["# MARKDOWN ********************", ""]
+            out += ["# " + line for line in src.splitlines()]
+            out.append("")
+        else:
+            out += ["# CELL ********************", ""]
+            out += src.splitlines()
+            out.append("")
+    return "\n".join(out).rstrip() + "\n"
+
+
+def notebook_definition(ipynb_path: Path, item_name: str, ws_id: str, lh_id: str, lh_name: str) -> dict[str, Any]:
+    content = notebook_content_from_ipynb(ipynb_path, ws_id, lh_id, lh_name)
+    parts = [
+        {"path": "notebook-content.py", "payload": b64(content), "payloadType": "InlineBase64"},
+        {"path": ".platform", "payload": b64(json.dumps(platform_part("Notebook", item_name), indent=2)),
+         "payloadType": "InlineBase64"},
+    ]
+    return {"parts": parts}
+
+
+def get_item_definition(ws_id: str, item_id: str) -> dict[str, Any]:
+    return api("POST", f"/workspaces/{ws_id}/items/{item_id}/getDefinition", None, expect=(200, 202))
+
+
+def update_item_definition(ws_id: str, item_id: str, definition: dict[str, Any]) -> Any:
+    return api("POST", f"/workspaces/{ws_id}/items/{item_id}/updateDefinition",
+               {"definition": definition}, expect=(200, 202))
+
+
+def create_item_with_definition(ws_id: str, item_type: str, name: str,
+                                definition: dict[str, Any]) -> dict[str, Any]:
+    if item_type == "DataPipeline":
+        path = f"/workspaces/{ws_id}/dataPipelines"
+        body = {"displayName": name, "description": "AutoLab medallion orchestration", "definition": definition}
+    else:
+        path = f"/workspaces/{ws_id}/items"
+        body = {"displayName": name, "type": item_type, "definition": definition}
+    res = api("POST", path, body, expect=(200, 201, 202))
+    if isinstance(res, dict) and res.get("id"):
+        return res
+    found = find_item(ws_id, name, item_type)
+    if not found:
+        raise RuntimeError(f"Created {item_type} {name} but could not find it")
+    return found
+
+
+def ensure_notebook(ws: dict[str, Any], lh: dict[str, Any], key: str,
+                    dry_run: bool = False) -> dict[str, Any]:
+    src = ROOT / NOTEBOOK_SOURCES[key]
+    name = NOTEBOOK_NAMES[key]
+    definition = notebook_definition(src, name, ws["id"], lh["id"], lh["displayName"])
+    existing = find_item(ws["id"], name, "Notebook")
+    if dry_run:
+        return {"dryRun": True, "action": "update_notebook" if existing else "create_notebook",
+                "name": name, "id": existing.get("id") if existing else None}
+    if existing:
+        update_item_definition(ws["id"], existing["id"], definition)
+        return existing
+    return create_item_with_definition(ws["id"], "Notebook", name, definition)
+
+
+def pipeline_definition(ws_id: str, bronze_id: str, silver_id: str, gold_id: str) -> dict[str, Any]:
+    def nb_activity(name: str, notebook_id: str, depends: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "name": name,
+            "type": "TridentNotebook",
+            "dependsOn": depends,
+            "policy": {
+                "timeout": "0.12:00:00",
+                "retry": 2,
+                "retryIntervalInSeconds": 90,
+                "secureOutput": False,
+                "secureInput": False,
+            },
+            "typeProperties": {"notebookId": notebook_id, "workspaceId": ws_id},
+        }
+    content = {
+        "properties": {
+            "description": "AutoLab medallion: bronze -> silver -> gold",
+            "activities": [
+                nb_activity("bronze_ingest", bronze_id, []),
+                nb_activity("silver_transform", silver_id,
+                            [{"activity": "bronze_ingest", "dependencyConditions": ["Succeeded"]}]),
+                nb_activity("gold_aggregate", gold_id,
+                            [{"activity": "silver_transform", "dependencyConditions": ["Succeeded"]}]),
+            ],
+        }
+    }
+    parts = [
+        {"path": "pipeline-content.json", "payload": b64(json.dumps(content, indent=2)),
+         "payloadType": "InlineBase64"},
+        {"path": ".platform", "payload": b64(json.dumps(platform_part("DataPipeline", PIPELINE_NAME), indent=2)),
+         "payloadType": "InlineBase64"},
+    ]
+    return {"parts": parts}
+
+
+def ensure_pipeline(ws: dict[str, Any], bronze: dict[str, Any], silver: dict[str, Any],
+                    gold: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
+    definition = pipeline_definition(ws["id"], bronze["id"], silver["id"], gold["id"])
+    existing = find_item(ws["id"], PIPELINE_NAME, "DataPipeline")
+    if dry_run:
+        return {"dryRun": True, "action": "update_pipeline" if existing else "create_pipeline",
+                "name": PIPELINE_NAME}
+    if existing:
+        update_item_definition(ws["id"], existing["id"], definition)
+        return existing
+    return create_item_with_definition(ws["id"], "DataPipeline", PIPELINE_NAME, definition)
+
+
+def ensure_semantic_model(ws: dict[str, Any], lh: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
+    existing = find_item(ws["id"], SEMANTIC_MODEL_NAME, "SemanticModel")
+    if dry_run and existing:
+        return existing
+    if dry_run:
+        return {"dryRun": True, "action": "create_semantic_model", "name": SEMANTIC_MODEL_NAME}
+    if existing:
+        sm = existing
+    else:
+        url = f"{ONELAKE}/{ws['id']}/{lh['id']}/Tables/gold_orders_daily"
+        body = {
+            "displayName": SEMANTIC_MODEL_NAME,
+            "description": "DirectLake semantic model over AutoLakehouse Gold table (created by labctl)",
+            "creationPayload": {"oneLakeTables": [url]},
+        }
+        res = api("POST", f"/workspaces/{ws['id']}/semanticModels", body, expect=(200, 201, 202))
+        if isinstance(res, dict) and res.get("id"):
+            sm = res
+        else:
+            sm = find_item(ws["id"], SEMANTIC_MODEL_NAME, "SemanticModel")
+        if not sm:
+            raise RuntimeError("Semantic model creation did not yield an item")
+    # Ensure measures exist in the TMDL table definition (idempotent)
+    d = get_item_definition(ws["id"], sm["id"])
+    parts = (d.get("definition") or {}).get("parts", [])
+    changed = False
+    new_parts = []
+    measures = (
+        "\n\tmeasure 'Total Amount' = SUM('gold_orders_daily'[total_amount])\n"
+        "\t\tformatString: #,##0.00\n"
+        f"\t\tlineageTag: {uuid.uuid5(uuid.NAMESPACE_URL, 'autolab/measure/Total Amount')}\n\n"
+        "\tmeasure 'Total Orders' = SUM('gold_orders_daily'[order_count])\n"
+        "\t\tformatString: #,##0\n"
+        f"\t\tlineageTag: {uuid.uuid5(uuid.NAMESPACE_URL, 'autolab/measure/Total Orders')}\n\n"
+        "\tmeasure 'Total Quantity' = SUM('gold_orders_daily'[total_quantity])\n"
+        "\t\tformatString: #,##0\n"
+        f"\t\tlineageTag: {uuid.uuid5(uuid.NAMESPACE_URL, 'autolab/measure/Total Quantity')}\n"
+    )
+    for p in parts:
+        if p.get("path", "").endswith("gold_orders_daily.tmdl"):
+            txt = base64.b64decode(p["payload"]).decode("utf-8")
+            if "measure 'Total Amount'" not in txt:
+                txt = txt.rstrip() + "\n" + measures
+                p = {**p, "payload": b64(txt)}
+                changed = True
+        new_parts.append(p)
+    if changed:
+        api("POST", f"/workspaces/{ws['id']}/semanticModels/{sm['id']}/updateDefinition",
+            {"definition": {"parts": new_parts}}, expect=(200, 202))
+    return sm
+
+
+def write_summary(stage: str, status: str, checks: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
+    data = {
+        "stage": stage,
+        "status": status,
+        "timestampUtc": now_utc(),
+        "checks": checks,
+        "evidence": evidence,
+    }
+    write_json(ROOT / "artifacts" / stage / "summary.json", data)
+    return data
+
+
+def check_cmd(code: list[str], timeout: int = 120) -> dict[str, Any]:
+    try:
+        p = subprocess.run(code, capture_output=True, text=True, timeout=timeout)
+        return {"cmd": code, "returncode": p.returncode, "stdout": p.stdout[-4000:],
+                "stderr": p.stderr[-4000:]}
+    except FileNotFoundError:
+        return {"cmd": code, "returncode": 127, "stdout": "", "stderr": "not found"}
+    except subprocess.TimeoutExpired:
+        return {"cmd": code, "returncode": 124, "stdout": "", "stderr": "timeout"}
+
+
+def cmd_doctor(args: argparse.Namespace) -> dict[str, Any]:
+    checks: dict[str, bool] = {}
+    evidence: dict[str, Any] = {}
+    try:
+        account = api("GET", "/workspaces")
+        checks["fabric_token_and_api"] = "value" in account
+        evidence["workspaces"] = [{"id": w["id"], "displayName": w["displayName"],
+                                  "type": w.get("type"), "capacityId": w.get("capacityId"),
+                                  "licensingInfo": w.get("licensingInfo")} for w in account.get("value", [])]
+    except Exception as exc:
+        checks["fabric_token_and_api"] = False
+        evidence["fabric_error"] = str(exc)
+    try:
+        caps = list_capacities()
+        trials = [c for c in caps if str(c.get("sku", "")).upper().startswith("FTL")]
+        checks["active_trial_capacity"] = any(c.get("state") == "Active" for c in trials)
+        evidence["capacities"] = [{"id": c.get("id"), "displayName": c.get("displayName"),
+                                  "sku": c.get("sku"), "state": c.get("state"),
+                                  "region": c.get("region")} for c in caps]
+    except Exception as exc:
+        checks["active_trial_capacity"] = False
+        evidence["capacity_error"] = str(exc)
+    cfg = Path.home() / ".config/opencode/opencode.json"
+    mcp = {}
+    if cfg.exists():
+        try:
+            mcp = json.loads(cfg.read_text()).get("mcp", {}).get("servers", {})
+        except Exception:
+            mcp = {}
+    checks["mcp_configured"] = "fabric-mcp" in mcp
+    evidence["mcp_server"] = mcp.get("fabric-mcp")
+    checks["node_available"] = shutil_which("node") is not None or Path(
+        "/home/ew/.nvm/versions/node/v25.6.1/bin/node").exists()
+    node_bin = "/home/ew/.nvm/versions/node/v25.6.1/bin/node"
+    ev = check_cmd([node_bin if Path(node_bin).exists() else "node", "-v"])
+    evidence["node_version"] = (ev.get("stdout") or ev.get("stderr") or "").strip()
+    ws = find_workspace()
+    evidence["autolab_exists"] = bool(ws)
+    if ws:
+        evidence["autolab"] = ws
+    status = "PASS" if all(checks.values()) else "FAIL"
+    data = write_summary("stage0", status, checks, evidence)
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+    return data
+
+
+def shutil_which(name: str) -> str | None:
+    import shutil
+    return shutil.which(name)
+
+
+def cmd_bootstrap(args: argparse.Namespace) -> dict[str, Any]:
+    ws = ensure_workspace(dry_run=args.dry_run)
+    if args.dry_run:
+        cap = find_trial_capacity()
+        lh = ensure_lakehouse({"id": "dry-run"}, dry_run=True) if ws.get("dryRun") else ensure_lakehouse(ws, dry_run=True)
+        files = upload_samples(ws, lh if lh.get("id") else {"id": "dry-run"}, dry_run=True)
+        out = {"dryRun": True, "workspacePlan": ws, "lakehousePlan": lh, "files": files, "capacity": cap}
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return out
+    lh = ensure_lakehouse(ws)
+    files = upload_samples(ws, lh)
+    listed = onelake_list(ws["id"], lh["id"], "Files/landing")
+    file_names = sorted(Path(p["name"]).name for p in listed)
+    checks = {
+        "workspace_is_autolab": ws.get("displayName") == WORKSPACE_NAME,
+        "workspace_bound_to_trial": str((ws.get("licensingInfo") or {}).get("licensingMode", "")).lower() == "trial",
+        "lakehouse_exists": bool(lh.get("id")),
+        "landing_files_uploaded": all(f in file_names for f in files),
+    }
+    evidence = {
+        "workspace": ws,
+        "lakehouse": lh,
+        "uploadedFiles": files,
+        "landingFiles": file_names,
+        "trialCapacity": find_trial_capacity(),
+    }
+    status = "PASS" if all(checks.values()) else "FAIL"
+    data = write_summary("stage1", status, checks, evidence)
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+    return data
+
+
+def cmd_deploy(args: argparse.Namespace) -> dict[str, Any]:
+    ws = require_workspace()
+    lh = find_item(ws["id"], LAKEHOUSE_NAME, "Lakehouse")
+    if not lh:
+        raise RuntimeError("AutoLakehouse missing; run labctl bootstrap")
+    results: dict[str, Any] = {"workspace": ws, "lakehouse": lh}
+    if args.only in (None, "notebooks", "pipeline"):
+        nbs = {}
+        for key in ("bronze_ingest", "silver_transform", "gold_aggregate"):
+            nbs[key] = ensure_notebook(ws, lh, key, dry_run=args.dry_run)
+        results["notebooks"] = nbs
+    if args.only in (None, "pipeline"):
+        if args.dry_run and not all(k in results.get("notebooks", {}) for k in ("bronze_ingest", "silver_transform", "gold_aggregate")):
+            # resolve existing or placeholder for dry-run
+            def get_nb_id(name: str) -> str:
+                it = find_item(ws["id"], name, "Notebook")
+                return it["id"] if it else "dry-run-id"
+            nbs = {n: {"id": get_nb_id(NOTEBOOK_NAMES[n])} for n in NOTEBOOK_NAMES}
+        else:
+            nbs = results.get("notebooks", {})
+        results["pipeline"] = ensure_pipeline(ws, nbs["bronze_ingest"], nbs["silver_transform"],
+                                              nbs["gold_aggregate"], dry_run=args.dry_run)
+    if args.only in (None, "powerbi", "semantic"):
+        results["semanticModel"] = ensure_semantic_model(ws, lh, dry_run=args.dry_run)
+    print(json.dumps({"dryRun": args.dry_run, **results}, ensure_ascii=False, indent=2, default=str))
+    return results
+
+
+def trigger_item_job(ws_id: str, item_id: str, job_type: str, *, body: Any = None) -> dict[str, Any]:
+    path = f"/workspaces/{ws_id}/items/{item_id}/jobs/instances?jobType={job_type}"
+    r = raw_http("POST", FABRIC + path, body=body)
+    if r.status_code not in (200, 202):
+        raise RuntimeError(f"trigger {job_type} {item_id} -> {r.status_code}: {r.text[:1000]}")
+    jid = None
+    loc = r.headers.get("Location")
+    if loc:
+        m = re.search(r"/jobs/instances/([0-9a-fA-F-]+)", loc)
+        if m:
+            jid = m.group(1)
+        else:
+            jid = loc.rstrip("/").split("/")[-1]
+    if not jid:
+        # some responses include body
+        try:
+            data = r.json()
+            jid = data.get("id")
+        except ValueError:
+            pass
+    if not jid:
+        raise RuntimeError(f"Could not determine job instance id from trigger response: {r.headers}")
+    return {"jobInstanceId": jid, "location": loc, "statusUrl":
+            f"/workspaces/{ws_id}/items/{item_id}/jobs/instances/{jid}"}
+
+
+def wait_job(status_url: str, timeout: int = 900) -> dict[str, Any]:
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        data = api("GET", status_url)
+        last = data
+        if isinstance(data, dict) and data.get("status") in ("Completed", "Failed", "Cancelled"):
+            return data
+        time.sleep(5)
+    raise RuntimeError(f"Job timed out; last={last}")
+
+
+def cmd_run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
+    ws = require_workspace()
+    pipe = find_item(ws["id"], PIPELINE_NAME, "DataPipeline")
+    if not pipe:
+        raise RuntimeError("Pipeline missing; run labctl deploy pipeline")
+    trig = trigger_item_job(ws["id"], pipe["id"], "Pipeline")
+    job = wait_job(trig["statusUrl"], timeout=args.timeout)
+    out = {"workspaceId": ws["id"], "pipelineId": pipe["id"], **trig, "job": job,
+           "timestampUtc": now_utc()}
+    write_json(ROOT / "artifacts" / "stage2" / "pipeline-run.json", out)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    if job.get("status") != "Completed":
+        sys.exit(2)
+    return out
+
+
+def cmd_run_notebook(args: argparse.Namespace) -> dict[str, Any]:
+    ws = require_workspace()
+    mapping = {v: k for k, v in NOTEBOOK_NAMES.items()}
+    name = NOTEBOOK_NAMES.get(args.name, args.name)
+    item = find_item(ws["id"], name, "Notebook")
+    if not item:
+        raise RuntimeError(f"Notebook {name} not found")
+    trig = trigger_item_job(ws["id"], item["id"], "RunNotebook")
+    job = wait_job(trig["statusUrl"], timeout=args.timeout)
+    out = {"workspaceId": ws["id"], "notebookId": item["id"], "name": name, **trig, "job": job,
+           "timestampUtc": now_utc()}
+    path = ROOT / "artifacts" / "stage2" / f"notebook-run-{mapping.get(args.name, args.name)}.json"
+    write_json(path, out)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    if job.get("status") != "Completed":
+        sys.exit(2)
+    return out
+
+
+def generate_cost_report() -> dict[str, Any]:
+    try:
+        caps = list_capacities()
+        cap_error = None
+    except Exception as exc:
+        caps = []
+        cap_error = str(exc)
+    try:
+        workspaces = [{"id": w.get("id"), "displayName": w.get("displayName"),
+                       "capacityId": w.get("capacityId"), "licensingInfo": w.get("licensingInfo")}
+                      for w in list_workspaces()]
+    except Exception as exc:
+        workspaces = []
+        cap_error = (cap_error or "") + f" workspaces_error={exc}"
+    try:
+        subs = json.loads(subprocess.check_output(["az", "account", "list", "-o", "json"], text=True))
+        accounts = [{"id": s.get("id"), "name": s.get("name"), "state": s.get("state"),
+                     "user": (s.get("user") or {}).get("name"), "isDefault": s.get("isDefault")} for s in subs]
+    except Exception as exc:
+        accounts = []
+        cap_error = (cap_error or "") + f" accounts_error={exc}"
+    trial = [c for c in caps if str(c.get("sku", "")).upper().startswith("FTL")]
+    report = {
+        "schemaVersion": "1.0",
+        "generatedAtUtc": now_utc(),
+        "azureSubscriptionContext": {
+            "note": "Budget alert requires explicit subscription identity; this report uses Fabric-side data only unless configured.",
+            "accounts": accounts,
+        },
+        "fabricCapacities": caps,
+        "trialCapacities": trial,
+        "workspaces": workspaces,
+        "errors": [cap_error] if cap_error else [],
+        "budgetPolicyNote": "Azure budgets only notify; they do not stop Fabric capacity or guarantee a hard cap.",
+    }
+    out_dir = ROOT / "reports"
+    out_dir.mkdir(exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+    json_path = out_dir / f"cost-report-{stamp}.json"
+    md_path = out_dir / f"cost-report-{stamp}.md"
+    write_json(json_path, report)
+    lines = [
+        f"# AutoLab Cost & Capacity Report ({stamp})",
+        "",
+        f"Generated: {report['generatedAtUtc']}",
+        "",
+        "## Fabric capacities",
+    ]
+    if caps:
+        for c in caps:
+            lines.append(f"- {c.get('displayName')} | sku={c.get('sku')} | state={c.get('state')} | region={c.get('region')} | id={c.get('id')}")
+    else:
+        lines.append(f"- capacities unavailable in this identity context: {cap_error}")
+    lines += ["", "## Workspaces", ""]
+    for w in workspaces:
+        lines.append(f"- {w['displayName']} | licensing={w['licensingInfo']} | capacityId={w['capacityId']}")
+    lines += ["", "## Azure budget note", "", report["budgetPolicyNote"], "",
+              "## Guardrails", "", "- AutoLab uses FTL4 trial capacity only; no paid capacity is created.",
+              "- Budget alerts notify; they do not stop resources. See docs/cost-runbook.md.", ""]
+    md_path.write_text("\n".join(lines), encoding="utf-8")
+    return {"reportPath": str(json_path), "markdownPath": str(md_path), "report": report}
+
+
+def cmd_report_cost(args: argparse.Namespace) -> dict[str, Any]:
+    out = generate_cost_report()
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return out
+
+
+def verify_stage5() -> dict[str, Any]:
+    checks: dict[str, bool] = {}
+    evidence: dict[str, Any] = {}
+    ws = find_workspace()
+    capacity = find_trial_capacity()
+    checks["autolab_exists"] = ws is not None
+    if ws:
+        checks["autolab_uses_trial_capacity"] = ws.get("capacityId") == capacity.get("id")
+    out = generate_cost_report()
+    report = out["report"]
+    json_path = Path(out["reportPath"])
+    md_path = Path(out["markdownPath"])
+    checks["report_json_written"] = json_path.exists()
+    checks["report_markdown_written"] = md_path.exists()
+    required = ["schemaVersion", "generatedAtUtc", "fabricCapacities", "trialCapacities",
+                "workspaces", "budgetPolicyNote"]
+    checks["report_schema_keys"] = all(k in report for k in required)
+    checks["report_has_trial_capacity"] = len(report.get("trialCapacities", [])) >= 1
+    checks["budget_note_is_alert_only"] = "do not stop" in str(report.get("budgetPolicyNote", "")) or \
+        "only notify" in str(report.get("budgetPolicyNote", ""))
+    wf = ROOT / ".github" / "workflows" / "cost-report.yml"
+    checks["scheduled_report_workflow_exists"] = wf.exists()
+    if wf.exists():
+        t = wf.read_text()
+        checks["report_workflow_has_schedule"] = "schedule:" in t and "cron:" in t
+        checks["report_workflow_uses_oidc"] = "id-token: write" in t and "azure/login" in t
+    checks["cost_runbook_exists"] = (ROOT / "docs" / "cost-runbook.md").exists()
+    checks["no_paid_capacity_used"] = bool(ws) and ws.get("capacityId") == capacity.get("id")
+    evidence["reportPath"] = str(json_path)
+    evidence["report"] = report
+    evidence["trialCapacity"] = capacity
+    status = "PASS" if all(checks.values()) else "FAIL"
+    return write_summary("stage5", status, checks, evidence)
+
+
+def verify_stage6() -> dict[str, Any]:
+    checks: dict[str, bool] = {}
+    evidence: dict[str, Any] = {}
+    doc_path = ROOT / "docs" / "microsoft-data-stack.md"
+    checks["knowledge_doc_exists"] = doc_path.exists()
+    text = doc_path.read_text(encoding="utf-8") if doc_path.exists() else ""
+    required_terms = [
+        "全栈分层", "AWS", "工作负载选型", "权限模型", "容量", "Terraform", "Medallion",
+        "OneLake", "RLS", "CU", "throttl",
+    ]
+    missing = [t for t in required_terms if t.lower() not in text.lower()]
+    checks["required_sections_present"] = len(missing) == 0
+    evidence["missingTerms"] = missing
+    checks["knowledge_doc_substantive"] = len(text.encode("utf-8")) > 2000
+    # local markdown links valid
+    bad_links: list[str] = []
+    link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+    for md in sorted((ROOT / "docs").glob("*.md")) + [ROOT / "notes" / "run-log.md"]:
+        if not md.exists():
+            continue
+        for target in link_re.findall(md.read_text(encoding="utf-8", errors="ignore")):
+            if target.startswith(("http://", "https://", "#", "mailto:")):
+                continue
+            clean = target.split("#")[0]
+            if clean and not (md.parent / clean).exists() and not (ROOT / clean).exists():
+                bad_links.append(f"{md.name} -> {target}")
+    checks["local_markdown_links_valid"] = len(bad_links) == 0
+    evidence["badLinks"] = bad_links
+    checks["no_prose_audit_exists"] = (ROOT / "docs" / "no-prose-audit.md").exists()
+    agents = ROOT / "AGENTS.md"
+    checks["agents_md_minimal"] = agents.exists() and 0 < len(agents.read_text(encoding="utf-8").encode("utf-8")) <= 2500
+    checks["run_log_exists"] = (ROOT / "notes" / "run-log.md").exists()
+    checks["decision_log_exists"] = (ROOT / "notes" / "decision-log.md").exists()
+    checks["static_checks_pass"] = check_cmd(["python3", str(ROOT / "checks" / "verify_static.py")]).get("returncode") == 0
+    evidence["docPath"] = str(doc_path)
+    evidence["docBytes"] = len(text.encode("utf-8"))
+    evidence["agentsBytes"] = len(agents.read_text(encoding="utf-8").encode("utf-8")) if agents.exists() else 0
+    status = "PASS" if all(checks.values()) else "FAIL"
+    return write_summary("stage6", status, checks, evidence)
+
+
+def delta_table_count(ws_id: str, lh_id: str, table: str) -> dict[str, Any]:
+    """Replay a Delta log from OneLake DFS to compute live row count.
+
+    Active files are tracked from add/remove actions; Fabric deletion vectors
+    carry cardinality (deleted row count) that is subtracted from file stats.
+    """
+    log_dir = f"Tables/{table}/_delta_log"
+    paths = onelake_list(ws_id, lh_id, log_dir)
+    names = sorted(Path(p["name"]).name for p in paths)
+    json_names = sorted(
+        [n for n in names if re.fullmatch(r"\d{20}\.json", n)],
+        key=lambda n: int(n.split(".")[0]),
+    )
+    if not json_names:
+        raise RuntimeError(f"Delta log not found for {table}")
+    active: dict[str, int] = {}
+    operations: list[str] = []
+    for name in json_names:
+        url = f"{ONELAKE}/{ws_id}/{lh_id}/{log_dir}/{name}"
+        r = raw_http("GET", url, res=STORAGE_RESOURCE)
+        if r.status_code != 200:
+            raise RuntimeError(f"read delta log {table}/{name} -> {r.status_code}: {r.text[:300]}")
+        for line in r.text.splitlines():
+            if not line.strip():
+                continue
+            obj = json.loads(line)
+            if "commitInfo" in obj:
+                op = (obj["commitInfo"] or {}).get("operation")
+                if op:
+                    operations.append(op)
+            if "add" in obj:
+                add = obj["add"] or {}
+                path = add.get("path")
+                stats = add.get("stats")
+                count = 0
+                if stats:
+                    try:
+                        count = int(json.loads(stats).get("numRecords", 0))
+                    except Exception:
+                        count = 0
+                dv = add.get("deletionVector")
+                if dv and dv.get("cardinality"):
+                    count -= int(dv["cardinality"])
+                if path:
+                    active[path] = max(count, 0)
+            if "remove" in obj:
+                rem = obj["remove"] or {}
+                if rem.get("path"):
+                    active.pop(rem["path"], None)
+    return {"table": table, "rowCount": sum(active.values()), "activeFiles": len(active),
+            "logVersions": len(json_names), "operations": operations[-5:]}
+
+
+def sample_expected_metrics() -> dict[str, int]:
+    import csv
+    files = sorted(SAMPLE_DIR.glob("*.csv"))
+    valid_rows: dict[str, dict[str, str]] = {}
+    invalid = 0
+    total = 0
+    for f in files:
+        with f.open(newline="", encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                total += 1
+                oid = (row.get("order_id") or "").strip()
+                try:
+                    ts = datetime.fromisoformat((row.get("order_ts") or "").replace("Z", "+00:00"))
+                except Exception:
+                    ts = None
+                try:
+                    qty = int(float(row.get("quantity") or ""))
+                except Exception:
+                    qty = None
+                if oid and ts is not None and qty is not None and qty > 0:
+                    valid_rows[oid] = row
+                else:
+                    invalid += 1
+    gold_keys = set()
+    for row in valid_rows.values():
+        try:
+            ts = datetime.fromisoformat((row.get("order_ts") or "").replace("Z", "+00:00"))
+            gold_keys.add((ts.date().isoformat(), row.get("region"), row.get("store_id")))
+        except Exception:
+            pass
+    return {
+        "source_files": len(files), "bronze_rows": total,
+        "silver_distinct_order_ids": len(valid_rows),
+        "quarantine_rows": invalid, "gold_daily_rows": len(gold_keys),
+    }
+
+
+def verify_stage1() -> dict[str, Any]:
+    checks: dict[str, bool] = {}
+    evidence: dict[str, Any] = {}
+    ws = find_workspace()
+    checks["autolab_exists"] = ws is not None
+    if ws:
+        checks["autolab_bound_to_trial"] = (ws.get("licensingInfo") or {}).get("licensingMode") == "Trial"
+        checks["autolab_bound_to_trial_capacity"] = ws.get("capacityId") == find_trial_capacity().get("id")
+        lh = find_item(ws["id"], LAKEHOUSE_NAME, "Lakehouse")
+        checks["autolakehouse_exists"] = lh is not None
+        if lh:
+            landing = sorted(Path(p["name"]).name for p in onelake_list(ws["id"], lh["id"], "Files/landing"))
+            expected = sorted(p.name for p in SAMPLE_DIR.glob("*.csv"))
+            checks["sample_csvs_in_onelake"] = landing == expected
+            evidence["lakehouse"] = lh
+            evidence["landingFiles"] = landing
+            evidence["expectedFiles"] = expected
+        evidence["workspace"] = ws
+    # existing learning workspaces untouched presence check
+    all_ws = {w.get("displayName") for w in list_workspaces()}
+    checks["existing_learning_workspaces_present"] = FORBIDDEN_WORKSPACES.issubset(all_ws)
+    status = "PASS" if all(checks.values()) else "FAIL"
+    return write_summary("stage1", status, checks, evidence)
+
+
+def verify_stage2(*, set_baseline: bool = False, compare_baseline: bool = False) -> dict[str, Any]:
+    ws = require_workspace()
+    lh = find_item(ws["id"], LAKEHOUSE_NAME, "Lakehouse")
+    checks: dict[str, bool] = {}
+    evidence: dict[str, Any] = {}
+    if not lh:
+        return write_summary("stage2", "FAIL", {"lakehouse_exists": False}, {})
+    # items
+    nbs = {key: find_item(ws["id"], NOTEBOOK_NAMES[key], "Notebook") for key in NOTEBOOK_SOURCES}
+    checks["three_notebooks_exist"] = all(nbs.values())
+    evidence["notebooks"] = nbs
+    # notebook definitions bind to AutoLakehouse
+    bind_ok = True
+    bind_details: dict[str, Any] = {}
+    for key, nb in nbs.items():
+        if not nb:
+            bind_ok = False
+            continue
+        try:
+            d = get_item_definition(ws["id"], nb["id"])
+            parts = (d.get("definition") or {}).get("parts", [])
+            content = ""
+            for part in parts:
+                if part.get("path") == "notebook-content.py":
+                    content = base64.b64decode(part["payload"]).decode("utf-8", errors="replace")
+            bind_details[key] = {
+                "has_lakehouse_id": lh["id"] in content,
+                "has_workspace_id": ws["id"] in content,
+                "has_known_lakehouse": "known_lakehouses" in content,
+            }
+            bind_ok = bind_ok and all(bind_details[key].values())
+        except Exception as exc:
+            bind_ok = False
+            bind_details[key] = {"error": str(exc)}
+    checks["notebooks_bound_to_autolakehouse"] = bind_ok
+    evidence["notebookBinding"] = bind_details
+    # pipeline item
+    pipe = find_item(ws["id"], PIPELINE_NAME, "DataPipeline")
+    checks["pipeline_exists"] = pipe is not None
+    evidence["pipeline"] = pipe
+    if pipe and all(nbs.values()):
+        d = get_item_definition(ws["id"], pipe["id"])
+        txt = ""
+        for part in (d.get("definition") or {}).get("parts", []):
+            if part.get("path") == "pipeline-content.json":
+                txt = base64.b64decode(part["payload"]).decode("utf-8", errors="replace")
+        try:
+            content = json.loads(txt)
+            acts = content.get("properties", {}).get("activities", [])
+        except Exception:
+            acts = []
+        ids = [a.get("typeProperties", {}).get("notebookId") for a in acts]
+        names = [a.get("name") for a in acts]
+        checks["pipeline_orders_three_notebooks"] = (
+            names == ["bronze_ingest", "silver_transform", "gold_aggregate"]
+            and ids == [nbs["bronze_ingest"]["id"], nbs["silver_transform"]["id"], nbs["gold_aggregate"]["id"]]
+        )
+        evidence["pipelineActivities"] = acts
+    # table counts via delta log
+    counts: dict[str, int] = {}
+    table_details: dict[str, Any] = {}
+    for t in EXPECTED_TABLES:
+        try:
+            info = delta_table_count(ws["id"], lh["id"], t)
+            counts[t] = info["rowCount"]
+            table_details[t] = info
+        except Exception as exc:
+            table_details[t] = {"error": str(exc)}
+            counts[t] = -1
+    expected = sample_expected_metrics()
+    evidence["sampleExpected"] = expected
+    evidence["counts"] = counts
+    evidence["tableDetails"] = table_details
+    checks["all_tables_exist"] = all(counts.get(t, -1) >= 0 for t in EXPECTED_TABLES)
+    checks["bronze_rows_match_source"] = counts.get("bronze_orders") == expected["bronze_rows"]
+    checks["silver_distinct_rows_match_source"] = counts.get("silver_orders") == expected["silver_distinct_order_ids"]
+    checks["quarantine_rows_match_bad_rows"] = counts.get("silver_orders_quarantine") == expected["quarantine_rows"]
+    checks["gold_rows_match_expected"] = counts.get("gold_orders_daily") == expected["gold_daily_rows"]
+    checks["run_log_has_runs"] = counts.get("etl_run_log", 0) >= 3
+    checks["watermark_exists"] = counts.get("etl_watermark", 0) >= 1
+    # idempotency baseline flow
+    baseline_path = ROOT / "artifacts" / "stage2" / "baseline-counts.json"
+    tracked = ["bronze_orders", "bronze_file_ledger", "silver_orders",
+               "silver_orders_quarantine", "etl_watermark", "gold_orders_daily"]
+    snapshot = {k: counts.get(k) for k in tracked}
+    if set_baseline:
+        write_json(baseline_path, {"setAtUtc": now_utc(), "counts": snapshot,
+                                   "etl_run_log": counts.get("etl_run_log")})
+        evidence["baselineSaved"] = snapshot
+    if compare_baseline:
+        if baseline_path.exists():
+            base = json.loads(baseline_path.read_text())
+            same = base.get("counts") == snapshot
+            checks["idempotent_rerun_counts_unchanged"] = same
+            checks["rerun_added_run_log_rows"] = counts.get("etl_run_log", 0) >= int(base.get("etl_run_log") or 0)
+            evidence["baseline"] = base
+            evidence["rerunSnapshot"] = snapshot
+        else:
+            checks["idempotent_rerun_counts_unchanged"] = False
+            evidence["baselineMissing"] = str(baseline_path)
+    status = "PASS" if all(checks.values()) else "FAIL"
+    if set_baseline and status == "PASS":
+        status = "BASELINE_SAVED"
+    return write_summary("stage2", status, checks, evidence)
+
+
+
+TEST_WORKSPACE_NAME = "AutoLab_TEST"
+CI_APP_NAME = "AutoLab-CI"
+CI_APP_ID = "d80ee67f-a34f-4587-85de-4615ef1f42fc"
+CI_SP_ID = "b09a1020-96b9-473f-b3b7-e8132bc17ec9"
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "fabric-ci.yml"
+
+
+def ensure_test_workspace() -> dict[str, Any]:
+    ws = find_workspace(TEST_WORKSPACE_NAME)
+    if not ws:
+        raise RuntimeError("AutoLab_TEST workspace is missing; create it bound to trial capacity first")
+    return ws
+
+
+def replace_definition_ids(definition: dict[str, Any], pairs: dict[str, str]) -> dict[str, Any]:
+    new_parts = []
+    for part in definition.get("parts", []):
+        path = part.get("path", "")
+        if path.endswith(".platform"):
+            new_parts.append(part)
+            continue
+        try:
+            txt = base64.b64decode(part["payload"]).decode("utf-8")
+        except Exception:
+            new_parts.append(part)
+            continue
+        for old, new in pairs.items():
+            if old:
+                txt = txt.replace(old, new)
+        new_parts.append({**part, "payload": b64(txt)})
+    return {"parts": new_parts}
+
+
+def promote_to_test(dry_run: bool = False) -> dict[str, Any]:
+    dev = require_workspace()
+    dst = ensure_test_workspace()
+    dev_lh = find_item(dev["id"], LAKEHOUSE_NAME, "Lakehouse")
+    if not dev_lh:
+        raise RuntimeError("DEV AutoLakehouse missing")
+    if dry_run:
+        return {"dryRun": True, "dev": dev["id"], "test": dst["id"],
+                "plan": ["ensure test lakehouse", "upload samples", "copy notebooks and pipeline with TEST IDs"]}
+    dst_lh = ensure_lakehouse(dst)
+    files = upload_samples(dst, dst_lh)
+    # DEV -> TEST notebooks
+    pairs = {dev["id"]: dst["id"], dev_lh["id"]: dst_lh["id"]}
+    nb_map: dict[str, dict[str, Any]] = {}
+    promoted_notebooks: dict[str, Any] = {}
+    for key, name in NOTEBOOK_NAMES.items():
+        src_item = find_item(dev["id"], name, "Notebook")
+        if not src_item:
+            raise RuntimeError(f"DEV notebook {name} missing")
+        src_def = get_item_definition(dev["id"], src_item["id"])
+        definition = replace_definition_ids(src_def.get("definition", {}), pairs)
+        existing = find_item(dst["id"], name, "Notebook")
+        if existing:
+            update_item_definition(dst["id"], existing["id"], definition)
+            dst_item = existing
+        else:
+            dst_item = create_item_with_definition(dst["id"], "Notebook", name, definition)
+        # update .platform logicalId? keep; create may have succeeded
+        nb_map[key] = dst_item
+        promoted_notebooks[name] = dst_item["id"]
+    # pipeline copy with remapped IDs
+    pipeline_pairs = dict(pairs)
+    for key, name in NOTEBOOK_NAMES.items():
+        src_nb = find_item(dev["id"], name, "Notebook")
+        if src_nb and key in nb_map:
+            pipeline_pairs[src_nb["id"]] = nb_map[key]["id"]
+    src_pipe = find_item(dev["id"], PIPELINE_NAME, "DataPipeline")
+    dst_pipe = None
+    if src_pipe:
+        src_def = get_item_definition(dev["id"], src_pipe["id"])
+        definition = replace_definition_ids(src_def.get("definition", {}), pipeline_pairs)
+        existing = find_item(dst["id"], PIPELINE_NAME, "DataPipeline")
+        if existing:
+            update_item_definition(dst["id"], existing["id"], definition)
+            dst_pipe = existing
+        else:
+            dst_pipe = create_item_with_definition(dst["id"], "DataPipeline", PIPELINE_NAME, definition)
+    out = {
+        "timestampUtc": now_utc(),
+        "devWorkspaceId": dev["id"],
+        "testWorkspaceId": dst["id"],
+        "devLakehouseId": dev_lh["id"],
+        "testLakehouseId": dst_lh["id"],
+        "promotedNotebooks": promoted_notebooks,
+        "promotedPipelineId": dst_pipe.get("id") if dst_pipe else None,
+        "uploadedTestFiles": files,
+    }
+    write_json(ROOT / "artifacts" / "stage4" / "promote-test.json", out)
+    return out
+
+
+def verify_stage3() -> dict[str, Any]:
+    ws = require_workspace()
+    lh = find_item(ws["id"], LAKEHOUSE_NAME, "Lakehouse")
+    checks: dict[str, bool] = {}
+    evidence: dict[str, Any] = {}
+    sm = find_item(ws["id"], SEMANTIC_MODEL_NAME, "SemanticModel")
+    checks["semantic_model_exists"] = sm is not None
+    evidence["semanticModel"] = sm
+    if sm:
+        try:
+            d = get_item_definition(ws["id"], sm["id"])
+            parts = (d.get("definition") or {}).get("parts", [])
+            paths = [p.get("path") for p in parts]
+            evidence["definitionParts"] = paths
+            tables = [p for p in parts if str(p.get("path", "")).endswith(".tmdl") or "tables" in str(p.get("path", ""))]
+            checks["semantic_model_has_definition"] = bool(parts) and len(parts) >= 2
+            checks["semantic_model_has_table_definition"] = any("tables" in str(p.get("path", "")) for p in parts)
+            # detect measure (either added or inferred?)
+            has_measure = False
+            for p in parts:
+                try:
+                    txt = base64.b64decode(p["payload"]).decode("utf-8", errors="replace")
+                except Exception:
+                    continue
+                if "measure " in txt or "measure '" in txt or 'measure "' in txt:
+                    has_measure = True
+                    evidence.setdefault("measureParts", []).append(p.get("path"))
+            checks["semantic_model_has_measure"] = has_measure
+            evidence["tmdlTablePaths"] = [p.get("path") for p in tables][:10]
+        except Exception as exc:
+            checks["semantic_model_has_definition"] = False
+            evidence["definitionError"] = str(exc)
+    # try Power BI executeQueries for DAX check if REST works
+    if sm:
+        try:
+            pbi_token = token(PBI_RESOURCE)
+            body = {"queries": [{"query": "EVALUATE ROW(\"gold_rows\", COUNTROWS('gold_orders_daily'))"}]}
+            r = raw_http("POST", f"{POWERBI}/groups/{ws['id']}/datasets/{sm['id']}/executeQueries",
+                         res=PBI_RESOURCE, body=body)
+            evidence["daxProbeHttp"] = r.status_code
+            if r.status_code == 200:
+                data = r.json()
+                evidence["daxResult"] = data
+                checks["dax_query_executes"] = True
+            else:
+                evidence["daxError"] = r.text[:800]
+                checks["dax_query_executes"] = False
+        except Exception as exc:
+            checks["dax_query_executes"] = False
+            evidence["daxError"] = str(exc)
+    status = "PASS" if all(checks.values()) else "FAIL"
+    return write_summary("stage3", status, checks, evidence)
+
+
+def run_shell_json(code: list[str], timeout: int = 60) -> Any:
+    try:
+        out = subprocess.check_output(code, text=True, stderr=subprocess.PIPE, timeout=timeout)
+        return json.loads(out)
+    except Exception:
+        return None
+
+
+def verify_stage4() -> dict[str, Any]:
+    ws = require_workspace()
+    dst = find_workspace(TEST_WORKSPACE_NAME)
+    checks: dict[str, bool] = {}
+    evidence: dict[str, Any] = {}
+    # workflow static
+    wf_exists = CI_WORKFLOW.exists()
+    checks["ci_workflow_exists"] = wf_exists
+    wf_text = CI_WORKFLOW.read_text() if wf_exists else ""
+    try:
+        import yaml
+        wf = yaml.safe_load(wf_text)
+        checks["ci_workflow_valid_yaml"] = isinstance(wf, dict)
+        evidence["ciWorkflowJobs"] = list((wf.get("jobs") or {}).keys()) if isinstance(wf, dict) else []
+    except Exception as exc:
+        checks["ci_workflow_valid_yaml"] = False
+        evidence["ciYamlError"] = str(exc)
+    checks["ci_uses_oidc_permission"] = "id-token: write" in wf_text
+    checks["ci_uses_azure_login_oidc"] = "azure/login@v2" in wf_text or "azure/login@" in wf_text
+    checks["ci_no_secrets_in_workflow"] = "secrets." not in wf_text and "client-secret" not in wf_text.lower()
+    checks["ci_uses_promote_test"] = "promote-test" in wf_text
+    # app & federation
+    app = run_shell_json(["az", "ad", "app", "show", "--id", CI_APP_ID,
+                          "--query", "{appId:appId,displayName:displayName,passwordCredentials:passwordCredentials,keyCredentials:keyCredentials}"])
+    checks["ci_app_exists"] = bool(app and app.get("appId") == CI_APP_ID)
+    evidence["ciApp"] = app
+    checks["ci_app_has_no_client_secret"] = bool(app) and len(app.get("passwordCredentials") or []) == 0
+    feds = run_shell_json(["az", "ad", "app", "federated-credential", "list", "--id", CI_APP_ID,
+                           "--query", "[].{name:name,issuer:issuer,subject:subject}"]) or []
+    evidence["federatedCredentials"] = feds
+    subjects = {f.get("subject") for f in feds}
+    checks["federation_for_repo_branch"] = "repo:unkloud/azure-lab:ref:refs/heads/agent/autolab" in subjects or \
+        "repo:unkloud/azure-lab:ref:refs/heads/main" in subjects
+    checks["federation_issuer_github"] = all(f.get("issuer") == "https://token.actions.githubusercontent.com" for f in feds) and bool(feds)
+    # workspace role assignments
+    role_evidence = {}
+    for target in [ws, dst]:
+        if not target:
+            checks[f"workspace_{target}_exists"] = False
+            continue
+        try:
+            ra = api("GET", f"/workspaces/{target['id']}/roleAssignments")
+            entries = ra.get("value", []) if isinstance(ra, dict) else []
+            found = [e for e in entries if (e.get("principal") or {}).get("id") == CI_SP_ID]
+            role_evidence[target.get("displayName")] = {
+                "workspaceId": target.get("id"),
+                "servicePrincipalRole": found[0].get("role") if found else None,
+                "roles": [{"principal": e.get("principal", {}).get("displayName"), "type": e.get("principal", {}).get("type"), "role": e.get("role")} for e in entries],
+            }
+            key = "dev_sp_role" if target.get("displayName") == WORKSPACE_NAME else "test_sp_role"
+            checks[key] = bool(found) and found[0].get("role") in ("Contributor", "Member", "Admin")
+        except Exception as exc:
+            role_evidence[target.get("displayName")] = {"error": str(exc)}
+            checks["dev_sp_role" if target.get("displayName") == WORKSPACE_NAME else "test_sp_role"] = False
+    evidence["workspaceRoles"] = role_evidence
+    # TEST workspace exists and bound trial
+    checks["test_workspace_exists"] = dst is not None
+    if dst:
+        checks["test_workspace_bound_to_trial"] = dst.get("capacityId") == find_trial_capacity().get("id") and \
+            (dst.get("licensingInfo") or {}).get("licensingMode") == "Trial"
+    # parameterization configs have no GUIDs
+    config_dir = ROOT / "fabric" / "autolab" / "config"
+    config_files = sorted(config_dir.glob("*.json")) if config_dir.exists() else []
+    checks["parameter_files_exist"] = len(config_files) >= 2
+    guid_re = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+    config_texts = {f.name: f.read_text() for f in config_files}
+    evidence["parameterFiles"] = list(config_texts)
+    checks["no_hardcoded_guid_in_parameter_files"] = bool(config_files) and all(not guid_re.search(t) for t in config_texts.values())
+    # TEST deployment binding safety (actual live check)
+    if dst:
+        dst_lh = find_item(dst["id"], LAKEHOUSE_NAME, "Lakehouse")
+        dev_lh = find_item(ws["id"], LAKEHOUSE_NAME, "Lakehouse")
+        evidence["testLakehouse"] = dst_lh
+        checks["test_lakehouse_exists"] = dst_lh is not None
+        binding = {}
+        bind_ok = True
+        for key, name in NOTEBOOK_NAMES.items():
+            item = find_item(dst["id"], name, "Notebook")
+            if not item:
+                bind_ok = False
+                binding[name] = {"exists": False}
+                continue
+            try:
+                d = get_item_definition(dst["id"], item["id"])
+                txt = ""
+                for part in (d.get("definition") or {}).get("parts", []):
+                    if part.get("path") == "notebook-content.py":
+                        txt = base64.b64decode(part["payload"]).decode("utf-8", errors="replace")
+                info = {
+                    "exists": True,
+                    "has_test_workspace_id": dst["id"] in txt,
+                    "has_test_lakehouse_id": bool(dst_lh and dst_lh["id"] in txt),
+                    "leaks_dev_workspace_id": ws["id"] in txt,
+                    "leaks_dev_lakehouse_id": bool(dev_lh and dev_lh["id"] in txt),
+                }
+                binding[name] = info
+                bind_ok = bind_ok and info["has_test_workspace_id"] and info["has_test_lakehouse_id"] and not info["leaks_dev_workspace_id"] and not info["leaks_dev_lakehouse_id"]
+            except Exception as exc:
+                bind_ok = False
+                binding[name] = {"exists": True, "error": str(exc)}
+        checks["test_notebooks_bound_to_test_no_dev_leak"] = bind_ok
+        evidence["testNotebookBinding"] = binding
+        # TEST pipeline references TEST notebooks and workspace
+        pipe = find_item(dst["id"], PIPELINE_NAME, "DataPipeline")
+        checks["test_pipeline_exists"] = pipe is not None
+        if pipe:
+            try:
+                d = get_item_definition(dst["id"], pipe["id"])
+                txt = ""
+                for part in (d.get("definition") or {}).get("parts", []):
+                    if part.get("path") == "pipeline-content.json":
+                        txt = base64.b64decode(part["payload"]).decode("utf-8", errors="replace")
+                content = json.loads(txt)
+                acts = content.get("properties", {}).get("activities", [])
+                refs_ok = all(
+                    a.get("typeProperties", {}).get("workspaceId") == dst["id"] and
+                    a.get("typeProperties", {}).get("notebookId") not in [None, ""] and
+                    ws["id"] != a.get("typeProperties", {}).get("workspaceId")
+                    for a in acts
+                ) and len(acts) == 3
+                checks["test_pipeline_parameterized_ids"] = refs_ok
+                evidence["testPipelineActivities"] = acts
+            except Exception as exc:
+                checks["test_pipeline_parameterized_ids"] = False
+                evidence["testPipelineError"] = str(exc)
+        else:
+            checks["test_pipeline_parameterized_ids"] = False
+    # promote evidence
+    prom_path = ROOT / "artifacts" / "stage4" / "promote-test.json"
+    if prom_path.exists():
+        try:
+            evidence["promoteTest"] = json.loads(prom_path.read_text())
+        except Exception:
+            pass
+    # static check script result
+    st = check_cmd(["python3", str(ROOT / "checks" / "verify_static.py")])
+    checks["static_verification_passes"] = st.get("returncode") == 0
+    evidence["staticVerification"] = st
+    status = "PASS" if all(checks.values()) else "FAIL"
+    return write_summary("stage4", status, checks, evidence)
+
+
+def cmd_promote_test(args: argparse.Namespace) -> dict[str, Any]:
+    out = promote_to_test(dry_run=args.dry_run)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return out
+
+
+def cmd_self_test(args: argparse.Namespace) -> dict[str, Any]:
+    results = {}
+    st = check_cmd(["python3", str(ROOT / "checks" / "verify_static.py")])
+    results["static_checks"] = {"passed": st["returncode"] == 0, **st}
+    try:
+        metrics = sample_expected_metrics()
+        results["sample_metrics"] = {"passed": metrics == {
+            "source_files": 9, "bronze_rows": 2700, "silver_distinct_order_ids": 1500,
+            "quarantine_rows": 17, "gold_daily_rows": 180}, "observed": metrics}
+    except Exception as exc:
+        results["sample_metrics"] = {"passed": False, "error": str(exc)}
+    ok = all(v.get("passed") for v in results.values())
+    out = {"status": "PASS" if ok else "FAIL", "results": results}
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    if not ok:
+        sys.exit(1)
+    return out
+
+def dispatch_verify(stage: str, args: argparse.Namespace) -> dict[str, Any]:
+    aliases = {"medallion": "2", "stage2": "2", "stage1": "1", "stage0": "0"}
+    st = aliases.get(stage, stage).replace("stage", "")
+    if st == "0":
+        return cmd_doctor(args)
+    if st == "1":
+        data = verify_stage1()
+    elif st == "2":
+        data = verify_stage2(set_baseline=getattr(args, "set_baseline", False),
+                             compare_baseline=getattr(args, "compare_baseline", False))
+    elif st in ("3", "powerbi"):
+        data = verify_stage3()
+    elif st in ("4", "cicd"):
+        data = verify_stage4()
+    elif st in ("5", "cost"):
+        data = verify_stage5()
+    elif st in ("6", "docs"):
+        data = verify_stage6()
+    else:
+        raise RuntimeError(f"verify stage {stage} not implemented yet")
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+    return data
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="labctl", description="AutoLab deterministic driver")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("doctor"); p.set_defaults(func=cmd_doctor)
+    p = sub.add_parser("bootstrap"); p.add_argument("--dry-run", action="store_true"); p.set_defaults(func=cmd_bootstrap)
+    p = sub.add_parser("deploy"); p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--only", choices=["notebooks", "pipeline", "powerbi", "semantic"], default=None)
+    p.set_defaults(func=cmd_deploy)
+    p = sub.add_parser("run-pipeline"); p.add_argument("--timeout", type=int, default=900); p.set_defaults(func=cmd_run_pipeline)
+    p = sub.add_parser("run-notebook"); p.add_argument("name"); p.add_argument("--timeout", type=int, default=900); p.set_defaults(func=cmd_run_notebook)
+    p = sub.add_parser("report"); p.add_argument("kind", choices=["cost"]); p.set_defaults(func=lambda a: cmd_report_cost(a) if a.kind == "cost" else None)
+    p = sub.add_parser("verify")
+    p.add_argument("stage")
+    p.add_argument("--set-baseline", action="store_true")
+    p.add_argument("--compare-baseline", action="store_true")
+    p.set_defaults(func=lambda a: dispatch_verify(a.stage, a))
+    p = sub.add_parser("promote-test"); p.add_argument("--dry-run", action="store_true"); p.set_defaults(func=cmd_promote_test)
+    p = sub.add_parser("self-test"); p.set_defaults(func=cmd_self_test)
+    args = parser.parse_args()
+    try:
+        args.func(args)
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

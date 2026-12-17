@@ -1,0 +1,20 @@
+{
+  "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+  "notebookId": "c04368ca-32d1-4c12-9f9d-b049ec1363cd",
+  "name": "autolab_gold_aggregate",
+  "jobInstanceId": "2fb856e5-c11a-4589-b5e0-1ca4907c7b42",
+  "location": "https://api.fabric.microsoft.com/v1/workspaces/2a687011-aaf5-4993-92e7-58f0c217c0ea/items/c04368ca-32d1-4c12-9f9d-b049ec1363cd/jobs/instances/2fb856e5-c11a-4589-b5e0-1ca4907c7b42",
+  "statusUrl": "/workspaces/2a687011-aaf5-4993-92e7-58f0c217c0ea/items/c04368ca-32d1-4c12-9f9d-b049ec1363cd/jobs/instances/2fb856e5-c11a-4589-b5e0-1ca4907c7b42",
+  "job": {
+    "id": "2fb856e5-c11a-4589-b5e0-1ca4907c7b42",
+    "itemId": "c04368ca-32d1-4c12-9f9d-b049ec1363cd",
+    "jobType": "RunNotebook",
+    "invokeType": "Manual",
+    "status": "Completed",
+    "failureReason": null,
+    "rootActivityId": "09e4e7b0-8623-475b-b438-78bd1789314e",
+    "startTimeUtc": "2026-12-17T13:14:18.5756962",
+    "endTimeUtc": "2026-12-17T13:15:04.1467083"
+  },
+  "timestampUtc": "2026-12-17T13:15:08.539187+00:00"
+}

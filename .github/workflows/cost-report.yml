@@ -1,0 +1,40 @@
+name: cost-report
+
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements-ci.txt
+      - name: Azure login with GitHub OIDC (no client secret)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Make labctl executable
+        run: chmod +x labctl
+      - name: Generate cost and capacity report
+        run: ./labctl report cost > /dev/null
+      - name: Commit report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports/cost-report-*.json reports/cost-report-*.md
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update cost and capacity report"
+            git push
+          fi

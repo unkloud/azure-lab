@@ -1,0 +1,229 @@
+{
+  "stage": "stage2",
+  "status": "BASELINE_SAVED",
+  "timestampUtc": "2026-12-17T13:15:41.689094+00:00",
+  "checks": {
+    "three_notebooks_exist": true,
+    "notebooks_bound_to_autolakehouse": true,
+    "pipeline_exists": true,
+    "pipeline_orders_three_notebooks": true,
+    "all_tables_exist": true,
+    "bronze_rows_match_source": true,
+    "silver_distinct_rows_match_source": true,
+    "quarantine_rows_match_bad_rows": true,
+    "gold_rows_match_expected": true,
+    "run_log_has_runs": true,
+    "watermark_exists": true
+  },
+  "evidence": {
+    "notebooks": {
+      "bronze_ingest": {
+        "id": "fc1e7dbf-3ef5-4df3-b4dd-9f91a5bffe79",
+        "type": "Notebook",
+        "displayName": "autolab_bronze_ingest",
+        "description": "",
+        "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+        "logicalId": null
+      },
+      "silver_transform": {
+        "id": "366d5a30-7dd0-4064-9e6c-a836d880d6db",
+        "type": "Notebook",
+        "displayName": "autolab_silver_transform",
+        "description": "",
+        "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+        "logicalId": null
+      },
+      "gold_aggregate": {
+        "id": "c04368ca-32d1-4c12-9f9d-b049ec1363cd",
+        "type": "Notebook",
+        "displayName": "autolab_gold_aggregate",
+        "description": "",
+        "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+        "logicalId": null
+      }
+    },
+    "notebookBinding": {
+      "bronze_ingest": {
+        "has_lakehouse_id": true,
+        "has_workspace_id": true,
+        "has_known_lakehouse": true
+      },
+      "silver_transform": {
+        "has_lakehouse_id": true,
+        "has_workspace_id": true,
+        "has_known_lakehouse": true
+      },
+      "gold_aggregate": {
+        "has_lakehouse_id": true,
+        "has_workspace_id": true,
+        "has_known_lakehouse": true
+      }
+    },
+    "pipeline": {
+      "id": "823c776e-e509-4d76-985a-02fc3645da58",
+      "type": "DataPipeline",
+      "displayName": "AutoLab_medallion_pipeline",
+      "description": "AutoLab medallion orchestration",
+      "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+      "logicalId": null
+    },
+    "pipelineActivities": [
+      {
+        "name": "bronze_ingest",
+        "type": "TridentNotebook",
+        "dependsOn": [],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 90,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "fc1e7dbf-3ef5-4df3-b4dd-9f91a5bffe79",
+          "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea"
+        }
+      },
+      {
+        "name": "silver_transform",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "bronze_ingest",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 90,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "366d5a30-7dd0-4064-9e6c-a836d880d6db",
+          "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea"
+        }
+      },
+      {
+        "name": "gold_aggregate",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "silver_transform",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 90,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "c04368ca-32d1-4c12-9f9d-b049ec1363cd",
+          "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea"
+        }
+      }
+    ],
+    "sampleExpected": {
+      "source_files": 9,
+      "bronze_rows": 2700,
+      "silver_distinct_order_ids": 1500,
+      "quarantine_rows": 17,
+      "gold_daily_rows": 180
+    },
+    "counts": {
+      "bronze_orders": 2700,
+      "bronze_file_ledger": 9,
+      "silver_orders": 1500,
+      "silver_orders_quarantine": 17,
+      "etl_watermark": 1,
+      "gold_orders_daily": 180,
+      "etl_run_log": 5
+    },
+    "tableDetails": {
+      "bronze_orders": {
+        "table": "bronze_orders",
+        "rowCount": 2700,
+        "activeFiles": 5,
+        "logVersions": 1,
+        "operations": [
+          "CREATE TABLE AS SELECT"
+        ]
+      },
+      "bronze_file_ledger": {
+        "table": "bronze_file_ledger",
+        "rowCount": 9,
+        "activeFiles": 8,
+        "logVersions": 1,
+        "operations": [
+          "CREATE TABLE AS SELECT"
+        ]
+      },
+      "silver_orders": {
+        "table": "silver_orders",
+        "rowCount": 1500,
+        "activeFiles": 1,
+        "logVersions": 2,
+        "operations": [
+          "CREATE TABLE AS SELECT",
+          "MERGE"
+        ]
+      },
+      "silver_orders_quarantine": {
+        "table": "silver_orders_quarantine",
+        "rowCount": 17,
+        "activeFiles": 1,
+        "logVersions": 1,
+        "operations": [
+          "CREATE TABLE AS SELECT"
+        ]
+      },
+      "etl_watermark": {
+        "table": "etl_watermark",
+        "rowCount": 1,
+        "activeFiles": 1,
+        "logVersions": 1,
+        "operations": [
+          "CREATE OR REPLACE TABLE AS SELECT"
+        ]
+      },
+      "gold_orders_daily": {
+        "table": "gold_orders_daily",
+        "rowCount": 180,
+        "activeFiles": 1,
+        "logVersions": 1,
+        "operations": [
+          "CREATE OR REPLACE TABLE AS SELECT"
+        ]
+      },
+      "etl_run_log": {
+        "table": "etl_run_log",
+        "rowCount": 5,
+        "activeFiles": 5,
+        "logVersions": 5,
+        "operations": [
+          "CREATE TABLE AS SELECT",
+          "WRITE",
+          "WRITE",
+          "WRITE",
+          "WRITE"
+        ]
+      }
+    },
+    "baselineSaved": {
+      "bronze_orders": 2700,
+      "bronze_file_ledger": 9,
+      "silver_orders": 1500,
+      "silver_orders_quarantine": 17,
+      "etl_watermark": 1,
+      "gold_orders_daily": 180
+    }
+  }
+}

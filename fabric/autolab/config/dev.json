@@ -1,0 +1,7 @@
+{
+  "environment": "dev",
+  "workspace": "AutoLab",
+  "lakehouse": "AutoLakehouse",
+  "pipeline": "AutoLab_medallion_pipeline",
+  "semanticModel": "AutoLab_Orders_Model"
+}

@@ -1,0 +1,23 @@
+{
+  "stage": "stage6",
+  "status": "PASS",
+  "timestampUtc": "2026-12-17T13:13:57.614710+00:00",
+  "checks": {
+    "knowledge_doc_exists": true,
+    "required_sections_present": true,
+    "knowledge_doc_substantive": true,
+    "local_markdown_links_valid": true,
+    "no_prose_audit_exists": true,
+    "agents_md_minimal": true,
+    "run_log_exists": true,
+    "decision_log_exists": true,
+    "static_checks_pass": true
+  },
+  "evidence": {
+    "missingTerms": [],
+    "badLinks": [],
+    "docPath": "/home/ew/文档/ChatGPT/WORK/docs/microsoft-data-stack.md",
+    "docBytes": 7653,
+    "agentsBytes": 825
+  }
+}

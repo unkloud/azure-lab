@@ -1,0 +1,55 @@
+{
+  "stage": "stage3",
+  "status": "PASS",
+  "timestampUtc": "2026-12-17T13:17:03.102925+00:00",
+  "checks": {
+    "semantic_model_exists": true,
+    "semantic_model_has_definition": true,
+    "semantic_model_has_table_definition": true,
+    "semantic_model_has_measure": true,
+    "dax_query_executes": true
+  },
+  "evidence": {
+    "semanticModel": {
+      "id": "d2599d43-d6e9-455c-ab48-1799c02bf616",
+      "type": "SemanticModel",
+      "displayName": "AutoLab_Orders_Model",
+      "description": "DirectLake semantic model over AutoLakehouse Gold table (created by labctl)",
+      "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+      "logicalId": null
+    },
+    "definitionParts": [
+      "definition.pbism",
+      "definition/tables/gold_orders_daily.tmdl",
+      "definition/expressions.tmdl",
+      "definition/model.tmdl",
+      "definition/database.tmdl",
+      ".platform"
+    ],
+    "measureParts": [
+      "definition/tables/gold_orders_daily.tmdl"
+    ],
+    "tmdlTablePaths": [
+      "definition/tables/gold_orders_daily.tmdl",
+      "definition/expressions.tmdl",
+      "definition/model.tmdl",
+      "definition/database.tmdl"
+    ],
+    "daxProbeHttp": 200,
+    "daxResult": {
+      "results": [
+        {
+          "tables": [
+            {
+              "rows": [
+                {
+                  "[gold_rows]": 180
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

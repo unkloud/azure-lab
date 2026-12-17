@@ -1,0 +1,113 @@
+{
+  "stage": "stage5",
+  "status": "PASS",
+  "timestampUtc": "2026-12-17T13:13:57.470007+00:00",
+  "checks": {
+    "autolab_exists": true,
+    "autolab_uses_trial_capacity": true,
+    "report_json_written": true,
+    "report_markdown_written": true,
+    "report_schema_keys": true,
+    "report_has_trial_capacity": true,
+    "budget_note_is_alert_only": true,
+    "scheduled_report_workflow_exists": true,
+    "report_workflow_has_schedule": true,
+    "report_workflow_uses_oidc": true,
+    "cost_runbook_exists": true,
+    "no_paid_capacity_used": true
+  },
+  "evidence": {
+    "reportPath": "/home/ew/文档/ChatGPT/WORK/reports/cost-report-20261217.json",
+    "report": {
+      "schemaVersion": "1.0",
+      "generatedAtUtc": "2026-12-17T13:13:57.469243+00:00",
+      "azureSubscriptionContext": {
+        "note": "Budget alert requires explicit subscription identity; this report uses Fabric-side data only unless configured.",
+        "accounts": [
+          {
+            "id": "3618653c-4b3a-474a-9233-4a576685ae83",
+            "name": "Pay-As-You-Go",
+            "state": "Enabled",
+            "user": "xwang.au@outlook.com",
+            "isDefault": false
+          },
+          {
+            "id": "5d645dbb-c5c3-47ff-b100-ceb3f626375d",
+            "name": "N/A(tenant level account)",
+            "state": "Enabled",
+            "user": "fabriclearner@xwangauoutlook.onmicrosoft.com",
+            "isDefault": true
+          }
+        ]
+      },
+      "fabricCapacities": [
+        {
+          "id": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
+          "displayName": "Trial-20261206T005132Z-63g57ebf5EiBCJ6INsKHTQ",
+          "sku": "FTL4",
+          "region": "Australia East",
+          "state": "Active"
+        },
+        {
+          "id": "46a15ec9-7ef4-49a6-8a08-81b0353196d1",
+          "displayName": "Premium Per User - Reserved",
+          "sku": "PP3",
+          "region": "Australia East",
+          "state": "Active"
+        }
+      ],
+      "trialCapacities": [
+        {
+          "id": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
+          "displayName": "Trial-20261206T005132Z-63g57ebf5EiBCJ6INsKHTQ",
+          "sku": "FTL4",
+          "region": "Australia East",
+          "state": "Active"
+        }
+      ],
+      "workspaces": [
+        {
+          "id": "7ca0ec1e-b3c2-4265-bb42-72d20a6d04f6",
+          "displayName": "My workspace",
+          "capacityId": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
+          "licensingInfo": {
+            "licensingMode": "Trial"
+          }
+        },
+        {
+          "id": "e400a977-a904-4f44-8d3e-844637ba7d95",
+          "displayName": "FabricLearnerLab",
+          "capacityId": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
+          "licensingInfo": {
+            "licensingMode": "Trial"
+          }
+        },
+        {
+          "id": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+          "displayName": "AutoLab",
+          "capacityId": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
+          "licensingInfo": {
+            "licensingMode": "Trial"
+          }
+        },
+        {
+          "id": "c9526937-f6d4-483b-99f7-39a78112277e",
+          "displayName": "AutoLab_TEST",
+          "capacityId": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
+          "licensingInfo": {
+            "licensingMode": "Trial"
+          }
+        }
+      ],
+      "errors": [],
+      "budgetPolicyNote": "Azure budgets only notify; they do not stop Fabric capacity or guarantee a hard cap."
+    },
+    "trialCapacity": {
+      "id": "98c546b5-8de8-4f9f-a340-c46e147dc7d3",
+      "displayName": "Trial-20261206T005132Z-63g57ebf5EiBCJ6INsKHTQ",
+      "sku": "FTL4",
+      "region": "Australia East",
+      "state": "Active"
+    }
+  }
+}

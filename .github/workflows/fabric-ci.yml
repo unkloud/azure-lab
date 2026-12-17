@@ -1,0 +1,54 @@
+name: fabric-ci
+
+on:
+  push:
+    branches: [agent/autolab, main]
+    paths:
+      - "labctl"
+      - "checks/**"
+      - "fabric/autolab/**"
+      - "requirements-ci.txt"
+      - ".github/workflows/fabric-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements-ci.txt
+      - name: Make labctl executable
+        run: chmod +x labctl
+      - name: Static checks and deterministic self-test
+        run: ./labctl self-test
+
+  deploy-test:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements-ci.txt
+      - name: Azure login with GitHub OIDC (no client secret)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Make labctl executable
+        run: chmod +x labctl
+      - name: Promote AutoLab items to AutoLab_TEST
+        run: ./labctl promote-test
+      - name: Verify CI/CD bindings and security
+        run: ./labctl verify cicd

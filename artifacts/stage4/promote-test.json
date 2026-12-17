@@ -1,0 +1,24 @@
+{
+  "timestampUtc": "2026-12-17T13:15:03.278517+00:00",
+  "devWorkspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
+  "testWorkspaceId": "c9526937-f6d4-483b-99f7-39a78112277e",
+  "devLakehouseId": "470053cb-bb77-4328-adc7-0d323dcbecdf",
+  "testLakehouseId": "b428221d-85ff-49a4-82da-2b337870b9a0",
+  "promotedNotebooks": {
+    "autolab_bronze_ingest": "7a2e471f-2313-4ecf-a4e7-108d3b46bc6f",
+    "autolab_silver_transform": "1bf48d4f-c775-487d-94ff-c00a3d62dd71",
+    "autolab_gold_aggregate": "34d7656b-e835-4029-a23b-44862f8c88de"
+  },
+  "promotedPipelineId": "983a665a-d83d-438f-8545-5de849832b82",
+  "uploadedTestFiles": [
+    "orders_2024-03-01.csv",
+    "orders_2024-03-01_copy.csv",
+    "orders_2024-03-02.csv",
+    "orders_2024-03-03.csv",
+    "orders_2024-03-04.csv",
+    "orders_2024-03-05.csv",
+    "orders_2024-03-06.csv",
+    "orders_2024-03-07.csv",
+    "orders_2024-03-08.csv"
+  ]
+}
