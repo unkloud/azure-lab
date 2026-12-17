@@ -1,24 +1,19 @@
 {
   "workspaceId": "2a687011-aaf5-4993-92e7-58f0c217c0ea",
   "pipelineId": "823c776e-e509-4d76-985a-02fc3645da58",
-  "jobInstanceId": "cc59bee4-2849-421e-8059-16db555dda58",
-  "location": "https://api.fabric.microsoft.com/v1/workspaces/2a687011-aaf5-4993-92e7-58f0c217c0ea/items/823c776e-e509-4d76-985a-02fc3645da58/jobs/instances/cc59bee4-2849-421e-8059-16db555dda58",
-  "statusUrl": "/workspaces/2a687011-aaf5-4993-92e7-58f0c217c0ea/items/823c776e-e509-4d76-985a-02fc3645da58/jobs/instances/cc59bee4-2849-421e-8059-16db555dda58",
+  "jobInstanceId": "e8d4c097-dab4-486d-ba84-1fcb49480101",
+  "location": "https://api.fabric.microsoft.com/v1/workspaces/2a687011-aaf5-4993-92e7-58f0c217c0ea/items/823c776e-e509-4d76-985a-02fc3645da58/jobs/instances/e8d4c097-dab4-486d-ba84-1fcb49480101",
+  "statusUrl": "/workspaces/2a687011-aaf5-4993-92e7-58f0c217c0ea/items/823c776e-e509-4d76-985a-02fc3645da58/jobs/instances/e8d4c097-dab4-486d-ba84-1fcb49480101",
   "job": {
-    "id": "cc59bee4-2849-421e-8059-16db555dda58",
+    "id": "e8d4c097-dab4-486d-ba84-1fcb49480101",
     "itemId": "823c776e-e509-4d76-985a-02fc3645da58",
     "jobType": "Pipeline",
     "invokeType": "Manual",
-    "status": "Failed",
-    "failureReason": {
-      "requestId": "552d24a2-a6c0-44d2-aaed-abac91eed70c",
-      "errorCode": "2451",
-      "message": "Operation on target silver_transform failed: Notebook execution failed at Notebook service with http status code - '200', please check the Run logs on Notebook, additional details - '{\"errorCode\":\"200\",\"errorName\":\"Exception\",\"errorValue\":\"Failed to create Livy session for executing notebook. Error: [TooManyRequestsForCapacity] [TooManyRequestsForCapacity] HTTP Response code 430: This Spark job can't be run because you've hit spark overall capacity compute limit. To proceed, cancel an active Spark job through the Monitoring hub, choose a larger capacity SKU, or try again later. For more visibility and control, go to Workspace settings → Job management (Job Concurrency & Queue Monitoring) to review running and queued Spark jobs, understand capacity contention, and take action as needed. [Learn more at 'https://go.microsoft.com/fwlink/?linkid=2356970&clcid=0x409']. HTTP status code: 430.\",\"message\":\"Notebook execution is in Failed state, runId: b5063692-7411-4079-a308-2e13996cb791\"}' : ",
-      "isRetriable": false
-    },
-    "rootActivityId": "6ac62793-9003-4e5c-afad-bde1b62c757a",
-    "startTimeUtc": "2026-12-17T13:01:19.809962",
-    "endTimeUtc": "2026-12-17T13:03:22.2633333"
+    "status": "Completed",
+    "failureReason": null,
+    "rootActivityId": "90aa5b3f-e204-42aa-a5ea-d97c98681737",
+    "startTimeUtc": "2026-12-17T13:15:48.7207218",
+    "endTimeUtc": "2026-12-17T13:22:16.2066667"
   },
-  "timestampUtc": "2026-12-17T13:03:23.115327+00:00"
+  "timestampUtc": "2026-12-17T13:22:19.770145+00:00"
 }

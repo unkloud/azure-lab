@@ -1296,13 +1296,20 @@ def verify_stage4() -> dict[str, Any]:
     checks["ci_no_secrets_in_workflow"] = "secrets." not in wf_text and "client-secret" not in wf_text.lower()
     checks["ci_uses_promote_test"] = "promote-test" in wf_text
     # app & federation
-    app = run_shell_json(["az", "ad", "app", "show", "--id", CI_APP_ID,
-                          "--query", "{appId:appId,displayName:displayName,passwordCredentials:passwordCredentials,keyCredentials:keyCredentials}"])
-    feds = run_shell_json(["az", "ad", "app", "federated-credential", "list", "--id", CI_APP_ID,
-                           "--query", "[].{name:name,issuer:issuer,subject:subject}"]) or []
+    in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    app = None
+    feds = []
+    if not in_ci:
+        app = run_shell_json(["az", "ad", "app", "show", "--id", CI_APP_ID,
+                              "--query", "{appId:appId,displayName:displayName,passwordCredentials:passwordCredentials,keyCredentials:keyCredentials}"])
+        feds = run_shell_json(["az", "ad", "app", "federated-credential", "list", "--id", CI_APP_ID,
+                               "--query", "[].{name:name,issuer:issuer,subject:subject}"]) or []
     evidence["ciApp"] = app
     evidence["federatedCredentials"] = feds
-    in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    if not in_ci:
+        gh_run = run_shell_json(["gh", "run", "list", "--branch", "agent/autolab", "--workflow", "fabric-ci.yml",
+                                 "--limit", "1", "--json", "databaseId,headSha,status,conclusion,url"])
+        evidence["latestCiRun"] = gh_run
     if app is None and in_ci:
         evidence["graphChecksSkippedInCI"] = "OIDC service principal has no Microsoft Graph app-read permission; local verify covers it"
     else:

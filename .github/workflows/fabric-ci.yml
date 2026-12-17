@@ -50,5 +50,7 @@ jobs:
         run: chmod +x labctl
       - name: Promote AutoLab items to AutoLab_TEST
         run: ./labctl promote-test
+      - name: Generate cost and capacity report (OIDC identity)
+        run: ./labctl report cost > /dev/null
       - name: Verify CI/CD bindings and security
         run: ./labctl verify cicd

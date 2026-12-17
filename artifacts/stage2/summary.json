@@ -1,7 +1,7 @@
 {
   "stage": "stage2",
-  "status": "BASELINE_SAVED",
-  "timestampUtc": "2026-12-17T13:15:41.689094+00:00",
+  "status": "PASS",
+  "timestampUtc": "2026-12-17T13:22:41.275934+00:00",
   "checks": {
     "three_notebooks_exist": true,
     "notebooks_bound_to_autolakehouse": true,
@@ -13,7 +13,9 @@
     "quarantine_rows_match_bad_rows": true,
     "gold_rows_match_expected": true,
     "run_log_has_runs": true,
-    "watermark_exists": true
+    "watermark_exists": true,
+    "idempotent_rerun_counts_unchanged": true,
+    "rerun_added_run_log_rows": true
   },
   "evidence": {
     "notebooks": {
@@ -145,7 +147,7 @@
       "silver_orders_quarantine": 17,
       "etl_watermark": 1,
       "gold_orders_daily": 180,
-      "etl_run_log": 5
+      "etl_run_log": 8
     },
     "tableDetails": {
       "bronze_orders": {
@@ -198,18 +200,19 @@
         "table": "gold_orders_daily",
         "rowCount": 180,
         "activeFiles": 1,
-        "logVersions": 1,
+        "logVersions": 2,
         "operations": [
+          "CREATE OR REPLACE TABLE AS SELECT",
           "CREATE OR REPLACE TABLE AS SELECT"
         ]
       },
       "etl_run_log": {
         "table": "etl_run_log",
-        "rowCount": 5,
-        "activeFiles": 5,
-        "logVersions": 5,
+        "rowCount": 8,
+        "activeFiles": 8,
+        "logVersions": 8,
         "operations": [
-          "CREATE TABLE AS SELECT",
+          "WRITE",
           "WRITE",
           "WRITE",
           "WRITE",
@@ -217,7 +220,19 @@
         ]
       }
     },
-    "baselineSaved": {
+    "baseline": {
+      "setAtUtc": "2026-12-17T13:15:41.688825+00:00",
+      "counts": {
+        "bronze_orders": 2700,
+        "bronze_file_ledger": 9,
+        "silver_orders": 1500,
+        "silver_orders_quarantine": 17,
+        "etl_watermark": 1,
+        "gold_orders_daily": 180
+      },
+      "etl_run_log": 5
+    },
+    "rerunSnapshot": {
       "bronze_orders": 2700,
       "bronze_file_ledger": 9,
       "silver_orders": 1500,
